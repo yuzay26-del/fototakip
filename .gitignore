@@ -10,3 +10,9 @@ fototakip-yedek-*.zip
 node_modules/
 test-results/
 secrets.json
+*.apk
+*.idsig
+*.p12
+*.jks
+*.keystore
+build/

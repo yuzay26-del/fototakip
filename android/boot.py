@@ -1,36 +1,42 @@
-import os, traceback
+import os
+import threading
+import traceback
+from http.cookies import CookieError, SimpleCookie
+
+from fototakip import api, db, server
+
+
+class DeviceHandler(server.Handler):
+    def _dispatch(self):
+        self.device = False
+        tunnel = self.server.tunnel
+        if (tunnel.mode in ('quick', 'named') and tunnel.status == 'running'
+                and self._https() and tunnel.url == 'https://' + self.headers.get('Host', '').lower()):
+            return super()._dispatch()
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', '')).get("gate")
+        except CookieError:
+            cookie = None
+        if not cookie or cookie.value != os.environ["FT_KEY"]:
+            self.send_error(403)
+            return
+        self.device = True
+        return super()._dispatch()
+
+
 def run():
     data = os.environ["FT_DATA"]
     try:
-        from fototakip import db, api, server
-        import storage, threading, lan
-        from http.cookies import SimpleCookie
+        import storage, lan
         storage.restore()
-        secret = os.environ['FT_KEY']
-        dispatch = server.Handler._dispatch
-        def private(self):
-            self.device = False
-            if isinstance(self, server.SignatureHandler):
-                return dispatch(self)
-            tunnel = self.server.tunnel
-            if (tunnel.mode in ('quick', 'named') and tunnel.status == 'running'
-                    and self._https() and tunnel.url == 'https://' + self.headers.get('Host', '').lower()):
-                return dispatch(self)
-            c = SimpleCookie(self.headers.get('Cookie',''))
-            if 'gate' not in c or c['gate'].value != secret:
-                self.send_error(403)
-                return
-            self.device = True
-            return dispatch(self)
-        server.Handler._dispatch = private
         port_file = data + "/port"
         port = int(open(port_file).read()) if os.path.isfile(port_file) else 0
         cfg = server.Config(host="127.0.0.1", port=port, data_dir=str(storage.active()), quiet=True)
         try:
-            srv = server.make_server(cfg)
+            srv = server.make_server(cfg, DeviceHandler)
         except OSError:
             cfg.port = 0
-            srv = server.make_server(cfg)
+            srv = server.make_server(cfg, DeviceHandler)
         with open(port_file,"w") as f:
             f.write(str(srv.server_address[1]))
         code = ''
@@ -40,6 +46,10 @@ def run():
                 code = api.new_setup_code(con)
             finally:
                 con.close()
+        try:
+            storage.cleanup_previous()
+        except (OSError, ValueError):
+            storage.ERROR = "Önceki yedek dizini temizlenemedi."
         with open(data+'/tmp.ready','w') as f:
             print(srv.server_address[1],code,file=f)
         os.replace(data+'/tmp.ready',data+'/ready')
@@ -56,7 +66,17 @@ def run():
                         srv.tunnel.error = exc.message
             finally:
                 con.close()
+        def watch_stop():
+            while not srv.stopping.wait(0.5):
+                if os.path.exists(data + "/stop"):
+                    lan.close()
+                    srv.shutdown()
+                    break
+        threading.Thread(target=watch_stop, daemon=True).start()
         srv.serve_forever()
+        srv.server_close()
+        with storage.LOCK, db.WRITE_LOCK:
+            os.unlink(data + "/stop")
     except BaseException:
         with open(data+'/error','w') as f:
             traceback.print_exc(file=f)

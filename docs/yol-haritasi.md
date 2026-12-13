@@ -2,6 +2,13 @@
 
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
+## 1.0.0 uygulama durumu
+
+- 1–9 için temel akışlar mevcut. Duyurular uygulama içindeki panoda gösterilir. Teslim raporunda tarayıcı veya Android yazdırma ekranından PDF kaydedilebilir. Sayfa sayısı içerik miktarına bağlıdır.
+- 10–23, 34–36 ve 44–50 kapsamında bekleme nedeni, ek kapanış kontrolleri, alt işler, tekrarlı bakım, iş kopyalama, rol ayarları, uygunluk, zamanlanmış duyurular, okundu ve onay takibi, garanti, toplu işlemler, kayıtlı filtreler ve taslak desteği var. Tekrarlanan duyurular, uygulama kapalıyken anlık bildirim ve eksiksiz geri alma hâlâ açık.
+- 39–43 için Android sunucusu, isteğe bağlı açılışta başlatma, yerel ağ, tünel, günlük yerel yedek ve Drive üzerinden ZIP aktarımı mevcut. Şifreli otomatik bulut yedeği, iki yönlü çevrimdışı eşitleme ve uygulama içi güncelleme açık.
+- 24–33, 37–38 ve 51–62 tamamlanmadı. Özellikle süreli müşteri takip sayfası, belge doğrulama, gelişmiş raporlar, yapay zekâ önerileri ve ticari modüller sonraki çalışmalar arasında. Mevcut tek kullanımlık imza bağlantısı yalnızca imza içindir.
+
 ## Önerilen sürüm sırası
 
 | Hedef | Öncelik | Kapsam |

@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fototakip import images  # noqa: E402
+from unittest.mock import patch
+from fototakip import db, images, signing  # noqa: E402
 import ornek_veri as seed  # noqa: E402
 from fototakip.server import Config, make_server  # noqa: E402
 from test_api import JPEG_GPS, Client  # noqa: E402
@@ -212,6 +213,14 @@ class IntegrationTest(unittest.TestCase):
             body = {"ticket": issue(), "signer": "Deneme", "strokes": []}
             self.assertEqual(guest.call("POST", "/api/imza", body)[0], 400)
             body["strokes"] = [[[5, 6], [70, 165], [110, 30]]]
+            render = signing.render
+            def cancel_while_drawing(strokes):
+                self.assertFalse(db.WRITE_LOCK._is_owned())
+                cl.call("POST", path, {"cancel": True})
+                return render(strokes)
+            with patch.object(signing, "render", cancel_while_drawing):
+                self.assertEqual(guest.call("POST", "/api/imza", body)[0], 410)
+            body["ticket"] = issue()
             self.assertEqual(guest.call("POST", "/api/imza", body)[0], 200)
             self.assertEqual(guest.call("POST", "/api/imza", body)[0], 410)
             self.assertEqual(cl.call("POST", path, {})[0], 409)

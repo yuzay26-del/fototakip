@@ -144,7 +144,7 @@ def run_automation(con, task_id: str) -> dict:
         (task_id,)).fetchone()[0]
     if missing:
         return {"moved": False, "message": f"{missing} zorunlu kontrol maddesi kanıtsız; iş onaya taşınmadı."}
-    con.execute("UPDATE tasks SET status = 'review', rejected_reason = NULL WHERE id = ?", (task_id,))
+    con.execute("UPDATE tasks SET status = 'review', hold_reason='', remind_on=NULL, rejected_reason = NULL WHERE id = ?", (task_id,))
     log(con, task_id, "sys", "Otomasyon: “Onay bekliyor”a taşındı")
     return {"moved": True, "message": "Otomasyon: iş “Onay bekliyor”a taşındı."}
 
@@ -284,6 +284,101 @@ def change_password(req):
     return {"ok": True}
 
 
+# Duyuru tarihi UTC saniyesidir. Bekleyen içerik alıcı cihazına gönderilmez.
+def notice_targets(con, actor):
+    return {r["id"]: r["name"] for r in con.execute(
+        "SELECT id, name, role, lead_id FROM users WHERE active=1 ORDER BY name")
+        if perms.can_notify(actor, r)}
+
+
+@route("GET", "/api/notices")
+def notices(req):
+    con, uid = req.con, req.user["id"]
+    now = int(time.time())
+    targets = notice_targets(con, req.user)
+    inbox = []
+    for r in con.execute("""SELECT n.*, r.delivered, r.opened, r.confirmed, u.name, u.role, u.active
+            FROM recipients r JOIN notices n ON n.id=r.notice_id JOIN users u ON n.sender=u.id
+            WHERE r.user_id=? AND n.due<=? ORDER BY n.due DESC""", (uid, now)):
+        if r["active"] and perms.can_notify({"role": r["role"], "id": r["sender"]}, req.user):
+            inbox.append(dict(r))
+    sent = []
+    if req.user["role"] != "field":
+        for r in con.execute("SELECT * FROM notices WHERE sender=? ORDER BY due DESC", (uid,)):
+            people = [dict(p) for p in con.execute(
+                "SELECT user_id,delivered,opened,confirmed FROM recipients WHERE notice_id=?", (r["id"],))
+                if p["user_id"] in targets]
+            sent.append({**dict(r), "people": people, "pending": r["due"] > now})
+    return {"targets": targets, "inbox": inbox, "sent": sent}
+
+
+@route("POST", "/api/notices")
+def send_notice(req):
+    b = req.json()
+    title = text_field(b, "title", max_len=100)
+    message = text_field(b, "message", max_len=3000)
+    ids = b.get("users")
+    due = b.get("due")
+    now = int(time.time())
+    if due is not None and (type(due) is not int or not now-60 <= due <= now+366*86400):
+        raise ApiError(400, "bad_date", "Gönderim zamanı önümüzdeki bir yıl içinde olmalı.")
+    with db.tx(req.con):
+        targets = notice_targets(req.con, req.user)
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i in targets for i in ids):
+            raise ApiError(403, "audience", "Yalnızca yetkin olan aktif alıcıları seç.")
+        nid = db.new_id()
+        if b.get("replace"):
+            remove_pending(req, text_field(b, "replace"))
+        req.con.execute("INSERT INTO notices VALUES (?,?,?,?,?,?,?)", (
+            nid, req.user["id"], title, message, due or now, int(b.get("ack") is True), db.now()))
+        req.con.executemany("INSERT INTO recipients(notice_id,user_id) VALUES (?,?)",
+                            [(nid, i) for i in set(ids)])
+    req.publish({"type": "refresh"})
+    return {"id": nid}
+
+
+def remove_pending(req, nid):
+    cur = req.con.execute("DELETE FROM notices WHERE id=? AND sender=? AND due>?",
+                          (nid, req.user["id"], int(time.time())))
+    if not cur.rowcount:
+        raise ApiError(404, "not_found", "Planlanmış duyuru bulunamadı.")
+
+
+@route("POST", "/api/notices/action")
+def notice_action(req):
+    b = req.json()
+    nid, action = text_field(b, "id"), text_field(b, "action")
+    with db.tx(req.con):
+        if action == "cancel":
+            remove_pending(req, nid)
+        else:
+            r = req.con.execute("""SELECT u.id,u.role,n.require_ack FROM notices n
+                JOIN recipients r ON r.notice_id=n.id JOIN users u ON n.sender=u.id
+                WHERE n.id=? AND r.user_id=? AND n.due<=? AND u.active=1""",
+                (nid, req.user["id"], int(time.time()))).fetchone()
+            if not r or not perms.can_notify(r, req.user):
+                raise ApiError(404, "not_found", "Duyuru bulunamadı.")
+            if action not in ("deliver", "open", "confirm") or (action == "confirm" and not r["require_ack"]):
+                raise ApiError(400, "action", "Geçersiz işlem.")
+            now = db.now()
+            req.con.execute("""UPDATE recipients SET delivered=COALESCE(delivered,?),
+                opened=COALESCE(opened,?), confirmed=COALESCE(confirmed,?)
+                WHERE notice_id=? AND user_id=?""", (now, now if action != "deliver" else None,
+                now if action == "confirm" else None, nid, req.user["id"]))
+    return {"ok": True}
+
+
+@route("POST", "/api/me/availability")
+def availability(req):
+    state = req.json().get("state")
+    if state not in ("available", "working", "break", "travel", "busy", "leave", "off"):
+        raise ApiError(400, "state", "Geçersiz çalışma durumu.")
+    with db.tx(req.con):
+        req.con.execute("UPDATE users SET availability=? WHERE id=?", (state, req.user["id"]))
+    req.publish({"type": "refresh"})
+    return {"ok": True}
+
+
 # ---------- toplu veri ----------
 
 @route("GET", "/api/bootstrap")
@@ -297,6 +392,10 @@ def bootstrap(req):
     skills = [dict(r) for r in con.execute("SELECT * FROM skills ORDER BY sort, name")]
     tasks = {r["id"]: {**dict(r), "no_label": wo(r["no"]), "photos": [], "comments": [], "checklist": [],
                        "activity": [], "signature": None} for r in rows}
+    for item in tasks.values():
+        if item["parent_id"] not in tasks:
+            item["parent_id"] = None
+        item.pop("planner", None)
     ids = list(tasks)
     photos: dict = {}
     if ids:
@@ -330,7 +429,7 @@ def bootstrap(req):
     me = {**user, "skills": my_skills, "perms": {"admin": perms.is_admin(user), "owner": perms.is_owner(user), "lead": user["role"] == "lead",
                             "customers": perms.can_manage_customers(user), "roles": list(perms.creatable_roles(user))}}
     return {"me": me, "users": users, "projects": projects, "skills": skills, "tasks": list(tasks.values()), "photos": photos,
-            "settings": {"auto_rule": db.setting(con, "auto_rule", "1") == "1",
+            "settings": {"task_rights": perms.task_matrix(con), "auto_rule": db.setting(con, "auto_rule", "1") == "1",
                          "ai_enabled": db.setting(con, "ai_enabled", "0") == "1",
                          **{k: db.setting(con, k, "1") == "1" for k in BG_SETTINGS}},
             "server_time": db.now(), "version": __version__}
@@ -351,6 +450,8 @@ def visible_users(con, user, task_ids: list[str]) -> list[dict]:
             continue
         u = {k: r[k] for k in ("id", "name", "short", "role", "lead_id")}
         u["active"] = bool(r["active"])
+        if admin or r["id"] in team:
+            u["availability"] = r["availability"]
         if admin or r["id"] in team:  # ayrıntılar: yönetici herkesi, ekip lideri kendi ekibini görür
             u.update(username=r["username"], phone=r["phone"], skills=skills.get(r["id"], []))
         if admin:
@@ -742,6 +843,16 @@ def update_settings(req):
     if any(k in body for k in BG_SETTINGS):
         need_owner(req)  # arka plan kurallarını yalnızca sahip belirler
     with db.tx(req.con):
+        if "task_right" in body:
+            need_owner(req)
+            rule = body["task_right"]
+            if not isinstance(rule, dict):
+                raise ApiError(400, "bad_rule", "Geçersiz yetki.")
+            role, action = rule.get("role"), rule.get("action")
+            if (not isinstance(action, str) or role not in perms.TASK_RULES.get(action, ())
+                    or type(rule.get("enabled")) is not bool):
+                raise ApiError(400, "bad_rule", "Bu yetki değiştirilemez.")
+            db.set_setting(req.con, f"task_right.{role}.{action}", "1" if rule["enabled"] else "0")
         if "auto_rule" in body:
             db.set_setting(req.con, "auto_rule", "1" if body["auto_rule"] else "0")
         for k in BG_SETTINGS:
@@ -775,6 +886,102 @@ def insert_task(con, user, project_id: str, title: str, due: str | None = None, 
     return {"id": tid, "no": no}
 
 
+def copy_checklist(con, old, new):
+    for item in con.execute("SELECT text, require_proof, sort FROM checklist WHERE task_id=?", (old,)):
+        con.execute("INSERT INTO checklist(id,task_id,text,require_proof,sort) VALUES (?,?,?,?,?)",
+                    (db.new_id(), new, item["text"], item["require_proof"], item["sort"]))
+
+
+def scheduled_jobs(con, today):
+    """Sunucu kapalı kaldıysa eski dönemleri tek bir bakım işinde birleştir."""
+    if not con.execute("SELECT 1 FROM tasks WHERE repeat_on<=?", (today,)).fetchone():
+        return False
+    changed = False
+    with db.tx(con):
+        for row in con.execute("""SELECT t.* FROM tasks t JOIN projects p ON t.project_id=p.id
+                WHERE t.repeat_on<=? AND t.repeat_days>0 AND t.archived=0 AND p.archived=0""", (today,)).fetchall():
+            actor = con.execute("SELECT * FROM users WHERE id=? AND active=1", (row["planner"],)).fetchone()
+            if not actor or actor["role"] == "field" or not perms.can_see_task(con, actor, row):
+                continue
+            assignee = row["assignee_id"]
+            if not perms.can_assign_to(con, actor, assignee):
+                assignee = None
+            job = insert_task(con, actor, row["project_id"], row["title"], today, row["priority"], assignee, row["skill_id"])
+            copy_checklist(con, row["id"], job["id"])
+            con.execute("UPDATE tasks SET strict_close=? WHERE id=?", (row["strict_close"], job["id"]))
+            log(con, job["id"], actor["id"], f"Planlı bakım oluşturuldu · {wo(row['no'])}")
+            following = date.fromisoformat(today) + timedelta(days=row["repeat_days"])
+            con.execute("UPDATE tasks SET repeat_on=? WHERE id=?", (following.isoformat(), row["id"]))
+            log(con, row["id"], actor["id"], f"Bakım işi açıldı · {wo(job['no'])}")
+            touch(con, row["id"])
+            changed = True
+    return changed
+
+
+def check_closure(con, t):
+    if not t["strict_close"]:
+        return
+    missing = []
+    for kind, label in (("before", "Önce fotoğrafı"), ("after", "Sonra fotoğrafı")):
+        if not con.execute("SELECT 1 FROM task_photos WHERE task_id=? AND type=?", (t["id"], kind)).fetchone():
+            missing.append(label)
+    if con.execute("SELECT 1 FROM checklist WHERE task_id=? AND (done=0 OR (require_proof=1 AND proof_photo_id IS NULL))", (t["id"],)).fetchone():
+        missing.append("kontrol listesi ve kanıtlar")
+    if not con.execute("SELECT 1 FROM signatures WHERE task_id=?", (t["id"],)).fetchone():
+        missing.append("müşteri imzası")
+    if con.execute("SELECT 1 FROM tasks WHERE parent_id=? AND status!='done'", (t["id"],)).fetchone():
+        missing.append("alt görevler")
+    if missing:
+        raise ApiError(409, "incomplete", "Eksik olanlar: " + ", ".join(missing))
+
+
+@route("POST", "/api/bulk-tasks")
+def bulk_tasks(req):
+    body = req.json()
+    items = body.get("items")
+    key = body.get("field")
+    val = body.get("value")
+    if not isinstance(items, list) or not 1 <= len(items) <= 100 or key not in ("priority", "due", "assignee_id", "archived"):
+        raise ApiError(400, "bad_batch", "1–100 iş ve geçerli bir işlem seç.")
+    with db.tx(req.con):
+        if req.user["role"] == "field":
+            raise ApiError(403, "forbidden", "Toplu işlem yetkin yok.")
+        if key in ("priority", "due") and not perms.task_right(req.con, req.user["role"], key):
+            raise ApiError(403, "forbidden", "Bu işlem için yetkin yok.")
+        if key == "priority" and val not in ("normal", "high"):
+            raise ApiError(400, "priority", "Öncelik geçersiz.")
+        if key == "due":
+            val = valid_date(val)
+        if key == "assignee_id" and (not isinstance(val, str) or not perms.can_assign_to(req.con, req.user, val)):
+            raise ApiError(403, "forbidden", "Atama yetkin yok.")
+        if key == "archived" and (type(val) is not bool or not perms.task_right(req.con, req.user["role"], "delete")):
+            raise ApiError(403, "forbidden", "Arşivleme yetkin yok.")
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                raise ApiError(400, "item", "İş kimliği gerekli.")
+            t = get_task(req, item["id"], for_write=True)
+            if t["version"] != item.get("version"):
+                raise ApiError(409, "conflict", "Bir iş değişmiş. Hiçbir işlem uygulanmadı.")
+            if key == "archived" and t["status"] != "done":
+                raise ApiError(409, "unfinished", "Sadece tamamlanan işler arşivlenebilir.")
+            req.con.execute(f"UPDATE tasks SET {key}=? WHERE id=?", (val, t["id"]))
+            if key == "assignee_id" and t["status"] == "open":
+                req.con.execute("UPDATE tasks SET status='progress' WHERE id=?", (t["id"],))
+            label = {"due": "Son tarih", "priority": "Öncelik", "archived": "Arşiv", "assignee_id": "Atanan"}[key]
+            def display(v):
+                if key == "assignee_id":
+                    return user_name(req.con, v)
+                if key == "archived":
+                    return "Evet" if v else "Hayır"
+                if key == "priority":
+                    return "Acil" if v == "high" else "Normal"
+                return str(v)
+            log(req.con, t["id"], req.user["id"], f"{label}: {display(t[key])} → {display(val)}")
+            touch(req.con, t["id"])
+    req.publish({"type": "refresh"})
+    return {"ok": True}
+
+
 @route("POST", "/api/tasks")
 def create_task(req):
     body = req.json()
@@ -788,6 +995,20 @@ def create_task(req):
             raise ApiError(403, "forbidden", "Bu kişiye iş atama yetkin yok.")
         t = insert_task(req.con, req.user, body.get("project_id"), text_field(body, "title", False, 160), due, priority,
                         assignee, body.get("skill_id"))
+        if body.get("source"):
+            source = get_task(req, text_field(body, "source"), for_write=True)
+            if req.user["role"] == "field":
+                raise ApiError(403, "forbidden", "Ekip lideri veya yönetici gerekli.")
+            if body.get("subtask"):
+                if source["project_id"] != body["project_id"] or source["status"] == "done":
+                    raise ApiError(409, "parent", "Alt görev için aynı müşteride açık bir iş seç.")
+                req.con.execute("UPDATE tasks SET parent_id=? WHERE id=?", (source["id"], t["id"]))
+                log(req.con, source["id"], req.user["id"], "Alt görev eklendi")
+                touch(req.con, source["id"])
+            else:
+                copy_checklist(req.con, source["id"], t["id"])
+                req.con.execute("UPDATE tasks SET skill_id=?,strict_close=? WHERE id=?",
+                                (source["skill_id"], source["strict_close"], t["id"]))
         log(req.con, t["id"], req.user["id"], "İşi oluşturdu")
     req.publish({"type": "task", "id": t["id"]})
     return {"id": t["id"], "no_label": wo(t["no"])}
@@ -809,6 +1030,51 @@ def update_task(req):
         if "version" in body and body["version"] != t["version"]:
             raise ApiError(409, "conflict", "Bu iş sen bakarken başka biri tarafından değiştirildi. Güncel hali yüklendi; değişikliğini tekrar yap.")
         msgs = []
+        if any(k in body for k in ("warranty", "repeat_days", "strict_close")):
+            if user["role"] == "field":
+                raise ApiError(403, "forbidden", "Planlama yetkin yok.")
+            if "warranty" in body:
+                warranty = valid_date(body["warranty"]) if body["warranty"] else None
+                con.execute("UPDATE tasks SET warranty=? WHERE id=?", (warranty, t["id"]))
+                msgs.append("Garanti tarihini güncelledi")
+            if "strict_close" in body:
+                if type(body["strict_close"]) is not bool or not perms.can_review(con, user, t):
+                    raise ApiError(403, "forbidden", "Kapatma kuralları için onay yetkisi gerekli.")
+                con.execute("UPDATE tasks SET strict_close=? WHERE id=?", (body["strict_close"], t["id"]))
+                msgs.append("Teslim kontrollerini " + ("açtı" if body["strict_close"] else "kapattı"))
+            if "repeat_days" in body:
+                days = body["repeat_days"]
+                if type(days) is not int or days not in (0, 1, 7, 30, 90, 365):
+                    raise ApiError(400, "interval", "Geçersiz bakım aralığı.")
+                start = valid_date(body.get("repeat_on")) if days else None
+                if start and start < date.today().isoformat():
+                    raise ApiError(400, "date", "Başlangıç geçmişte olamaz.")
+                con.execute("UPDATE tasks SET repeat_on=?, repeat_days=?, planner=? WHERE id=?",
+                            (start, days, user["id"], t["id"]))
+                msgs.append("Bakım planını güncelledi")
+        for field in ("delivery", "materials", "advice"):
+            if field in body:
+                value = text_field(body, field, False, 1200)
+                con.execute(f"UPDATE tasks SET {field}=? WHERE id=?", (value, t["id"]))
+                if "Teslim bilgilerini güncelledi" not in msgs:
+                    msgs.append("Teslim bilgilerini güncelledi")
+        if "work" in body:
+            if t["status"] in ("review", "done"):
+                raise ApiError(409, "state", "Onaydaki veya bitmiş işte çalışma başlatılamaz.")
+            if body["work"] == "pause":
+                reason = text_field(body, "reason", max_len=300)
+                remind = valid_date(body["remind"]) if body.get("remind") else None
+                con.execute("UPDATE tasks SET hold_reason=?, remind_on=? WHERE id=?", (reason, remind, t["id"]))
+                msgs.append("Beklemeye aldı: " + reason)
+            elif body["work"] == "start":
+                con.execute("""UPDATE tasks SET started=COALESCE(started,?), status='progress',
+                            hold_reason='', remind_on=NULL WHERE id=?""", (db.now(), t["id"]))
+                msgs.append("Çalışmaya devam etti" if t["started"] else "Sahada çalışmaya başladı")
+            else:
+                raise ApiError(400, "work", "Geçersiz işlem.")
+        for field in ("due", "priority"):
+            if field in body and not perms.task_right(con, user["role"], field):
+                raise ApiError(403, "forbidden", "Bu alanı değiştirme yetkin yok.")
         if "title" in body:
             title = text_field(body, "title", max_len=160)
             if title != t["title"]:
@@ -848,11 +1114,13 @@ def update_task(req):
             if s != t["status"]:
                 if not perms.can_review(con, user, t):
                     if s == "done":
-                        raise ApiError(403, "forbidden", "“Tamamlandı” durumuna yalnızca ekip lideri ya da yönetici taşıyabilir. İşi “Onay bekliyor”a taşı.")
+                        raise ApiError(403, "forbidden", "İşi kapatma yetkin yok. Onaya gönder.")
                     if t["status"] == "done":
                         raise ApiError(403, "forbidden", "Tamamlanmış işi yalnızca ekip lideri ya da yönetici yeniden açabilir.")
+                if s == "done":
+                    check_closure(con, t)
                 rejected = t["rejected_reason"] if s == "progress" else None
-                con.execute("UPDATE tasks SET status = ?, rejected_reason = ? WHERE id = ?", (s, rejected, t["id"]))
+                con.execute("UPDATE tasks SET status = ?, hold_reason='', remind_on=NULL, rejected_reason = ? WHERE id = ?", (s, rejected, t["id"]))
                 detail = f": {closing_reason(body)}" if s == "done" else ""
                 msgs.append(f"Durumu “{STATUS_NAMES[s]}” yaptı{detail}")
         for m in msgs:
@@ -885,10 +1153,11 @@ def review_task(req):
     with db.tx(req.con):
         t = get_task(req, req.match["tid"])
         if not perms.can_review(req.con, req.user, t):
-            raise ApiError(403, "forbidden", "Onay için ekip lideri ya da yönetici olmalısın.")
+            raise ApiError(403, "forbidden", "Bu işi onaylama yetkin yok.")
         if t["status"] != "review":
             raise ApiError(409, "not_in_review", "Yalnızca “Onay bekliyor” durumundaki iş onaylanabilir.")
         if decision == "approve":
+            check_closure(req.con, t)
             reason = closing_reason(body)
             req.con.execute("UPDATE tasks SET status = 'done', rejected_reason = NULL WHERE id = ?", (t["id"],))
             log(req.con, t["id"], req.user["id"], f"Onayladı: {reason}")
@@ -910,6 +1179,8 @@ def delete_task(req):
     need_manager(req)
     with db.tx(req.con):
         t = get_task(req, req.match["tid"])
+        if not perms.task_right(req.con, req.user["role"], "delete"):
+            raise ApiError(403, "forbidden", "İş silme yetkin yok.")
         pids = [r[0] for r in req.con.execute("SELECT photo_id FROM task_photos WHERE task_id = ?", (t["id"],))]
         req.con.execute("UPDATE checklist SET proof_photo_id = NULL WHERE task_id = ?", (t["id"],))
         req.con.execute("DELETE FROM tasks WHERE id = ?", (t["id"],))
@@ -1246,7 +1517,7 @@ def remote_signature(req):
     body = req.json()
     tid, _, key = text_field(body, "ticket", max_len=150).partition(".")
     invalid = ApiError(410, "expired", "İstek geçersiz veya süresi dolmuş. Yeni QR kod isteyin.")
-    with db.tx(req.con):
+    def validate():
         item = req.tunnel.invites.get(tid)
         if (not item or time.monotonic() >= item.expires or item.started != req.tunnel.started_at
                 or req.tunnel.status != "running"
@@ -1258,13 +1529,18 @@ def remote_signature(req):
                 or not perms.can_write_task(req.con, actor, t)
                 or req.con.execute("SELECT 1 FROM signatures WHERE task_id=?", (tid,)).fetchone()):
             raise invalid
-        if body.get("preview") is True:
-            return {"no": wo(t["no"]), "title": t["title"]}
-        signer = text_field(body, "signer", max_len=80)
-        try:
-            png = signing.render(body.get("strokes"))
-        except ValueError:
-            raise ApiError(400, "bad_signature", "Lütfen imzanızı yeniden çizin.")
+        return item, t
+
+    item, t = validate()
+    if body.get("preview") is True:
+        return {"no": wo(t["no"]), "title": t["title"]}
+    signer = text_field(body, "signer", max_len=80)
+    try:
+        png = signing.render(body.get("strokes"))
+    except ValueError:
+        raise ApiError(400, "bad_signature", "Lütfen imzanızı yeniden çizin.")
+    with db.tx(req.con):
+        item, t = validate()  # çizim sırasında iptal veya ikinci gönderim olabilir
         folder = os.path.join(req.cfg.data_dir, "signatures")
         os.makedirs(folder, exist_ok=True)
         name = f"{tid}.png"

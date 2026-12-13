@@ -30,10 +30,17 @@ class LocalHandler(server.Handler):
             self.send_error(403)
             return
         self.device = False
-        return dispatch(self)
+        return super()._dispatch()
 
 
-dispatch = server.Handler._dispatch
+def close():
+    global listener
+    with LOCK:
+        if listener:
+            listener.stopping.set()
+            listener.shutdown()
+            listener.server_close()
+            listener = None
 
 
 @api.route("POST", "/api/admin/device-lan")

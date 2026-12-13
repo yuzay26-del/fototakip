@@ -14,7 +14,7 @@ import java.util.zip.*;
 
 public class Main extends Activity {
  static native int start();
- static boolean running;
+
  static final String key=UUID.randomUUID().toString();
  static final Uri shot=Uri.parse("content://tr.fototakip.mobile.shot/shot.jpg");
  WebView web;
@@ -24,62 +24,25 @@ public class Main extends Activity {
  ValueCallback<Uri[]> files;
  GeolocationPermissions.Callback geo;
  void fail(String msg){runOnUiThread(()->status.setText("FotoTakip açılamadı\n"+msg));}
- void boot(){
-  try{
-   File home=new File(getFilesDir(),"runtime3");
-   data.mkdirs();
-   new File(data,"ready").delete();
-   new File(data,"error").delete();
-   File marker=new File(home,"complete");
-   if(!marker.exists()){
-    try(ZipInputStream z=new ZipInputStream(new BufferedInputStream(getAssets().open("runtime.zip")))){
-     ZipEntry e;byte[] buf=new byte[65536];
-     while((e=z.getNextEntry())!=null){
-      File f=new File(home,e.getName());
-      if(!f.getCanonicalPath().startsWith(home.getCanonicalPath()+"/"))throw new IOException();
-      f.getParentFile().mkdirs();
-      try(FileOutputStream out=new FileOutputStream(f)){
-       int n;while((n=z.read(buf))>0)out.write(buf,0,n);
-      }
-     }
-    }
-    marker.createNewFile();
-   }
-   Os.setenv("PYTHONHOME",home.getPath(),true);
-   Os.setenv("PYTHONPATH",home.getPath()+":"+home+"/lib/python3.14:"+home+"/lib/python3.14/lib-dynload",true);
-   Os.setenv("PYTHONDONTWRITEBYTECODE","1",true);
-   Os.setenv("TMPDIR",getCacheDir().getPath(),true);
-   Os.setenv("HOME",getFilesDir().getPath(),true);
-   Os.setenv("FT_DATA",data.getPath(),true);
-   Os.setenv("FT_KEY",key,true);
-   File cf=new File(getApplicationInfo().nativeLibraryDir,"libcloudflared.so");
-   if(cf.canExecute()) Os.setenv("FOTOTAKIP_CLOUDFLARED",cf.getAbsolutePath(),true);
-   Os.setenv("SSL_CERT_DIR","/system/etc/security/cacerts",true);
-   System.loadLibrary("entry");
-   start();
-  }catch(Throwable t){fail(t.toString());}
- }
  public void onCreate(Bundle bundle){
   super.onCreate(bundle);
   DriveBackup.cleanup(this);
   status=new TextView(this);status.setGravity(Gravity.CENTER);status.setText("FotoTakip hazırlanıyor…");setContentView(status);
   data=new File(getFilesDir(),"records");
-  if(!running){
-   new File(data,"ready").delete(); new File(data,"error").delete();
-   running=true;
-   new Thread(null,this::boot,"FotoTakip",8388608).start();
-  }
+  if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
+   requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},7);
+  startForegroundService(new Intent(this,ServerService.class));
   new Thread(()->{
    try{
     File ready=new File(data,"ready");
     for(int i=0;i<600;i++){
      Thread.sleep(100);
-     if(new File(data,"error").exists()){
+     if(ServerService.started && new File(data,"error").exists()){
       String line,last="";
       try(BufferedReader r=new BufferedReader(new FileReader(new File(data,"error")))){while((line=r.readLine())!=null)last=line;}
       fail(last);return;
      }
-     if(ready.exists()){
+     if(ServerService.started && ready.exists()){
       try(BufferedReader r=new BufferedReader(new FileReader(ready))){
        String[] v=r.readLine().split(" ");
        runOnUiThread(()->open(v));return;
@@ -99,6 +62,16 @@ public class Main extends Activity {
   });
   setContentView(web);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);
+  web.addJavascriptInterface(new Object(){
+   @JavascriptInterface public void printReport(){
+    runOnUiThread(()->{
+     if(web.getUrl()==null || !web.getUrl().startsWith(base+"/"))return;
+     android.print.PrintManager manager=(android.print.PrintManager)getSystemService(PRINT_SERVICE);
+     manager.print("FotoTakip",web.createPrintDocumentAdapter("FotoTakip"),
+       new android.print.PrintAttributes.Builder().setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4).build());
+    });
+   }
+  },"FotoPrint");
   web.setDownloadListener((url,agent,disposition,mime,size)->{
    if(url.equals(base+"/api/backup")){
     Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -109,6 +82,15 @@ public class Main extends Activity {
   web.setWebViewClient(new WebViewClient(){
    public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
     Uri u=req.getUrl();
+    if(u.toString().equals(base+"/service-options") || u.toString().equals(base+"/import-backup")){
+     if(req.isForMainFrame() && req.hasGesture() && w.getUrl()!=null && w.getUrl().startsWith(base+"/")){
+      if(u.getPath().equals("/service-options"))serviceOptions();
+      else try{
+       startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),5);
+      }catch(ActivityNotFoundException e){Toast.makeText(Main.this,"Dosya seçici bulunamadı",Toast.LENGTH_LONG).show();}
+     }
+     return true;
+    }
     if(u.toString().equals(base+"/drive-backup")){
      if(req.isForMainFrame() && req.hasGesture() && w.getUrl().startsWith(base+"/")){
       new AlertDialog.Builder(Main.this).setTitle("Google Drive’a yedekle")
@@ -194,7 +176,69 @@ public class Main extends Activity {
    Toast.makeText(this,"Google Drive uygulamasını yükleyin veya etkinleştirin.",Toast.LENGTH_LONG).show();
   }
  }
+ void stopServer(){
+  startService(new Intent(this,ServerService.class).setAction("stop"));
+  finishAndRemoveTask();
+ }
+ void serviceOptions(){
+  SharedPreferences prefs=getSharedPreferences("service",0);
+  boolean[] flags={prefs.getBoolean("boot",false),prefs.getBoolean("wake",false)};
+  new AlertDialog.Builder(this).setTitle("Sunucu ayarları")
+   .setMultiChoiceItems(new String[]{"Telefon açılınca başlat","Ekran kapalıyken işlemciyi uyanık tut (pil tüketir)"},flags,(d,k,b)->flags[k]=b)
+   .setPositiveButton("Kaydet",(d,k)->{
+    prefs.edit().putBoolean("boot",flags[0]).putBoolean("wake",flags[1]).apply();
+    startService(new Intent(this,ServerService.class).setAction("settings"));
+   }).setNegativeButton("Vazgeç",null)
+   .setNeutralButton("Sunucuyu durdur",(d,k)->stopServer()).show();
+ }
+ void importBackup(Uri uri){
+  String cookies=CookieManager.getInstance().getCookie(base);
+  AlertDialog wait=new AlertDialog.Builder(this).setMessage("Yedek doğrulanıyor…").setCancelable(false).show();
+  new Thread(()->{
+   File tmp=new File(data,"incoming.tmp"), source=new File(data,"incoming.zip");
+   java.net.HttpURLConnection conn=null;
+   try{
+    try(InputStream in=getContentResolver().openInputStream(uri); FileOutputStream out=new FileOutputStream(tmp)){
+     byte[] buf=new byte[65536];int n;long size=0;
+     long limit=Math.min(8L<<30,data.getUsableSpace()-(32L<<20));
+     while((n=in.read(buf))!=-1){
+      if((size+=n)>limit)throw new IOException();
+      out.write(buf,0,n);
+     }
+    }
+    if(!tmp.renameTo(source))throw new IOException();
+    conn=(java.net.HttpURLConnection)new java.net.URL(base+"/api/admin/import").openConnection();
+    conn.setInstanceFollowRedirects(false);
+    conn.setRequestMethod("POST");
+    conn.setRequestProperty("Cookie",cookies);
+    conn.setRequestProperty("Content-Type","application/json");
+    conn.setConnectTimeout(5000);
+    conn.setReadTimeout(600000);
+    conn.setDoOutput(true);
+    conn.setFixedLengthStreamingMode(2);
+    try(OutputStream out=conn.getOutputStream()){out.write(new byte[]{123,125});}
+    if(conn.getResponseCode()!=200)throw new IOException();
+    runOnUiThread(()->{
+     wait.dismiss();
+     web.clearCache(true);
+     WebStorage.getInstance().deleteAllData();
+     CookieManager.getInstance().removeAllCookies(null);
+     new AlertDialog.Builder(this).setMessage("Yedek doğrulandı. Sunucuyu durdurup FotoTakip’i yeniden açın. Yedekteki hesapla giriş yapın.")
+      .setCancelable(false).setPositiveButton("Durdur",(d,k)->stopServer()).show();
+    });
+   }catch(Exception e){
+    runOnUiThread(()->{wait.dismiss();Toast.makeText(this,"İçe aktarma doğrulanamadı. Yedeği, boş alanı ve oturumu kontrol edin.",Toast.LENGTH_LONG).show();});
+   }finally{if(conn!=null)conn.disconnect();tmp.delete();source.delete();}
+  }).start();
+ }
  protected void onActivityResult(int n,int result,Intent i){
+  if(n==5){
+   if(result==RESULT_OK && i!=null && i.getData()!=null && "content".equals(i.getData().getScheme()))
+    new AlertDialog.Builder(this).setTitle("Yedeği geri yükle?")
+     .setMessage("Yalnızca kendi güvenilir FotoTakip ZIP yedeğinizi seçin. Yeniden başlatınca mevcut kayıtlar kalıcı olarak değiştirilecek ve oturumlar kapanacak.")
+     .setNegativeButton("Vazgeç",null).setPositiveButton("Geri yükle",(d,k)->importBackup(i.getData())).show();
+   return;
+  }
   if(n==4){
    if(result==RESULT_OK && i!=null && i.getData()!=null){
     exportBackup(i.getData());

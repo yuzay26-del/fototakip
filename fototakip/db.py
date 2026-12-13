@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE users (
@@ -206,6 +206,35 @@ MIGRATIONS = {
     5: """
     ALTER TABLE users ADD COLUMN bg TEXT NOT NULL DEFAULT '';
     INSERT OR IGNORE INTO settings(key, value) VALUES ('bg_enabled', '1'), ('bg_choice', '1'), ('bg_upload', '1')
+    """,
+    6: """
+    CREATE TABLE notices(
+        id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL, message TEXT NOT NULL, due INTEGER NOT NULL,
+        require_ack INTEGER NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE recipients(
+        notice_id TEXT NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        delivered TEXT, opened TEXT, confirmed TEXT,
+        PRIMARY KEY(notice_id,user_id)
+    );
+    CREATE INDEX recipients_inbox ON recipients(user_id,notice_id);
+    ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tasks ADD COLUMN strict_close INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tasks ADD COLUMN warranty TEXT;
+    ALTER TABLE tasks ADD COLUMN parent_id TEXT REFERENCES tasks(id) ON DELETE SET NULL;
+    ALTER TABLE tasks ADD COLUMN repeat_days INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tasks ADD COLUMN repeat_on TEXT;
+    ALTER TABLE tasks ADD COLUMN planner TEXT;
+    CREATE INDEX jobs_repeat ON tasks(repeat_on);
+    ALTER TABLE tasks ADD COLUMN delivery TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN materials TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN advice TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN started TEXT;
+    ALTER TABLE tasks ADD COLUMN hold_reason TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN remind_on TEXT;
+    ALTER TABLE users ADD COLUMN availability TEXT NOT NULL DEFAULT 'available'
     """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.

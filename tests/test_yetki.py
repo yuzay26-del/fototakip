@@ -98,6 +98,93 @@ class YetkiTest(unittest.TestCase):
         saha2 = next((u for u in lb["users"] if u["name"] == "Saha İki"), None)
         self.assertTrue(saha2 is None or "phone" not in saha2)
 
+    def test_notice_hierarchy_and_schedule(self):
+        import time
+        owner, lead, field, other = (self.c(n) for n in ("yonetici", "lider", "saha1", "saha2"))
+        body = {"title": "Bilgi", "message": "Toplantı", "users": [self.uid("saha1")], "ack": True}
+        path = "/api/notices"
+        self.assertEqual(field.call("POST", path, body)[0], 403)
+        self.assertEqual(lead.call("POST", path, {**body, "users": [self.uid("saha2")]})[0], 403)
+        future = lead.call("POST", path, {**body, "due": int(time.time())+600})[1]["id"]
+        inbox = lambda c: [n["id"] for n in c.call("GET", path)[1]["inbox"]]
+        self.assertNotIn(future, inbox(field))
+        action = lambda c, i, a: c.call("POST", path+"/action", {"id": i, "action": a})[0]
+        self.assertEqual(action(owner, future, "cancel"), 404)
+        self.assertEqual(action(field, future, "confirm"), 404)
+        nid = lead.call("POST", path, {**body, "replace": future})[1]["id"]
+        self.assertIn(nid, inbox(field))
+        self.assertNotIn(nid, inbox(other))
+        self.assertEqual(action(other, nid, "open"), 404)
+        self.assertEqual(action(field, nid, "confirm"), 200)
+        sent = lead.call("GET", path)[1]["sent"]
+        self.assertTrue(next(n for n in sent if n["id"] == nid)["people"][0]["confirmed"])
+        self.assertEqual(action(lead, nid, "cancel"), 404)
+
+    def test_work_and_delivery(self):
+        cl = self.c("yonetici")
+        project = cl.boot()["projects"][0]["id"]
+        tid = cl.call("POST", "/api/tasks", {"project_id": project, "title": "İşlem"})[1]["id"]
+        path = "/api/tasks/"+tid
+        self.assertEqual(cl.call("PATCH", path, {"work": "pause"})[0], 400)
+        for data in ({"work": "start"}, {"work": "pause", "reason": "Parça", "remind": "2030-01-02"},
+                     {"work": "start"}, {"delivery": "Kontrol", "materials": "Kablo", "advice": "Bakım"}):
+            self.assertEqual(cl.call("PATCH", path, data)[0], 200)
+        t = next(t for t in cl.boot()["tasks"] if t["id"] == tid)
+        self.assertTrue(t["started"])
+        self.assertFalse(t["hold_reason"])
+        self.assertEqual(t["materials"], "Kablo")
+        self.assertEqual(cl.call("POST", "/api/me/availability", {"state":"invalid"})[0], 400)
+
+    def test_planning_and_bulk(self):
+        from datetime import date
+        owner = self.c("yonetici")
+        project = owner.boot()["projects"][0]["id"]
+        create = {"project_id": project, "title": "Planlı kontrol"}
+        tid = owner.call("POST", "/api/tasks", create)[1]["id"]
+        path = "/api/tasks/"+tid
+        self.assertEqual(owner.call("PATCH", path, {"strict_close":True})[0], 200)
+        self.assertEqual(owner.call("PATCH", path, {"status":"done","reason":"Tamam"})[0], 409)
+        self.assertEqual(owner.call("POST", path+"/checklist", {"text":"Denetle"})[0], 200)
+        copy = owner.call("POST", "/api/tasks", {**create, "source":tid})[1]["id"]
+        child = owner.call("POST", "/api/tasks", {**create, "source":tid, "subtask":True})[1]["id"]
+        jobs = {t["id"]:t for t in owner.boot()["tasks"]}
+        self.assertEqual(jobs[child]["parent_id"], tid)
+        self.assertEqual(jobs[copy]["checklist"][0]["text"], "Denetle")
+        batch = {"field":"priority","value":"high","items":[{"id":copy,"version":1},{"id":child,"version":-1}]}
+        self.assertEqual(owner.call("POST", "/api/bulk-tasks", batch)[0],409)
+        batch["items"][1]["version"]=1
+        self.assertEqual(owner.call("POST", "/api/bulk-tasks", batch)[0],200)
+        today = date.today().isoformat()
+        planner = owner.boot()["me"]["id"]
+        with db.tx(con := db.connect(self.server.cfg.db_path)):
+            con.execute("UPDATE tasks SET planner=?,repeat_days=7,repeat_on=? WHERE id=?", (planner,today,tid))
+        self.assertTrue(api.scheduled_jobs(con,today))
+        self.assertFalse(api.scheduled_jobs(con,today))
+        con.close()
+
+    def test_task_rights(self):
+        owner, manager = self.c("yonetici"), self.c("yonetici2")
+        project = owner.boot()["projects"][0]["id"]
+        tid = owner.call("POST", "/api/tasks", {"project_id": project, "title": "Yetki testi"})[1]["id"]
+        path = "/api/tasks/" + tid
+        def change(actor, action, enabled, role="manager"):
+            return actor.call("PATCH", "/api/settings", {"task_right": {
+                "role": role, "action": action, "enabled": enabled}})[0]
+        self.assertEqual(change(manager, "due", False), 403)
+        self.assertEqual(change(owner, "review", True, "field"), 400)
+        try:
+            for action in ("due", "priority", "review", "delete"):
+                self.assertEqual(change(owner, action, False), 200)
+            for body in ({"due": "2030-01-01"}, {"priority": "high"}, {"status": "done", "reason": "Bitti"}):
+                self.assertEqual(manager.call("PATCH", path, body)[0], 403)
+            self.assertEqual(owner.call("PATCH", path, {"status": "review"})[0], 200)
+            self.assertEqual(manager.call("POST", path + "/review", {"decision": "approve", "reason": "Bitti"})[0], 403)
+            self.assertEqual(manager.call("DELETE", path)[0], 403)
+        finally:
+            for action in ("due", "priority", "review", "delete"):
+                self.assertEqual(change(owner, action, True), 200)
+        self.assertEqual(manager.call("DELETE", path)[0], 200)
+
     def test_assignment_and_closing(self):
         mgr = self.c("yonetici")
         project = mgr.boot()["projects"][-1]["id"]

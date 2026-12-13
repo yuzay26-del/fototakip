@@ -349,15 +349,30 @@ class FotoTakipServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, handler=Handler):
         self.cfg = cfg
         self.bus = EventBus()
         self.stopping = threading.Event()
         self.geo = geo.Geocoder(cfg.db_path, cfg.geocoder, publish=self.bus.publish, contact=cfg.geocoder_contact)
-        super().__init__((cfg.host, cfg.port), Handler)
+        super().__init__((cfg.host, cfg.port), handler)
         self.tunnel = tunnel.Tunnel(self.server_address[1])
         self.tunnel.signature_port = self.signature_port
         self.sign_server = None
+        threading.Thread(target=self._maintenance, daemon=True).start()
+
+    def _maintenance(self):
+        from datetime import date
+        while not self.stopping.is_set():
+            try:
+                con = db.connect(self.cfg.db_path)
+                try:
+                    if api.scheduled_jobs(con, date.today().isoformat()):
+                        self.bus.publish({"type": "refresh"})
+                finally:
+                    con.close()
+            except Exception:
+                traceback.print_exc()
+            self.stopping.wait(60)
 
     def signature_port(self):
         if not self.sign_server:
@@ -377,10 +392,10 @@ class FotoTakipServer(ThreadingHTTPServer):
         super().shutdown()
 
 
-def make_server(cfg: Config) -> FotoTakipServer:
+def make_server(cfg: Config, handler=Handler) -> FotoTakipServer:
     os.makedirs(cfg.data_dir, exist_ok=True)
     os.makedirs(os.path.join(cfg.data_dir, "photos"), exist_ok=True)
     if not cfg.web_dir:
         cfg.web_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
     db.init(cfg.db_path)
-    return FotoTakipServer(cfg)
+    return FotoTakipServer(cfg, handler)

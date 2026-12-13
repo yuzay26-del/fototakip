@@ -32,6 +32,7 @@ const TYPE_IC = { before: 'image', progress: 'clock', after: 'check', issue: 'al
 const P = {
   board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/>',
   gallery: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/>',
+  bell: '<path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20a2 2 0 0 0 4 0"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   map: '<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',
   pin: '<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',
@@ -190,6 +191,7 @@ const skill = id => S.skills.find(s => s.id === id);
 const thumb = pid => `/files/${pid}?s=t`;
 const full = pid => `/files/${pid}`;
 const can = k => !!S.me?.perms?.[k];
+const right = action => can('owner') || !!S.settings.task_rights?.[S.me.role]?.[action];
 const isMgr = () => can('admin');
 const isLead = () => S.me?.role === 'lead';
 const canDispatch = () => isMgr() || isLead();          // atama, onay, yetenek belirleme
@@ -256,8 +258,10 @@ async function run(fn, ok) {
 
 async function reload() {
   const d = await api('GET', '/api/bootstrap');
+  if (S.me?.id !== d.me.id) { mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
     tasks: d.tasks, photos: d.photos, settings: d.settings, loaded: true });
+  syncMail();
   if (d.me.theme && d.me.theme !== S.theme) { S.theme = d.me.theme; store.set('ft-style', S.theme); applyTheme(); }
   if (!S.cam.project || !proj(S.cam.project)) S.cam.project = S.projects[0]?.id ?? null;
   if (!S.mapPick || !proj(S.mapPick)) S.mapPick = S.projects[0]?.id ?? null;
@@ -389,6 +393,7 @@ function showSetup(msg = '') {
   const box = $('#login'); box.hidden = false;
   box.innerHTML = `<form id="setup-form" autocomplete="off">
     ${loginHeader('İlk kurulum')}
+    ${window.FotoPrint ? '<a class="btn" href="/import-backup">Drive veya telefondan yedek yükle</a>' : ''}
     <p class="hint">Kurulum kodu Termux ekranında yazıyor (ya da: <code>cat ~/fototakip-data/kurulum-kodu.txt</code>).</p>
     <label class="field"><span>Kurulum kodu</span><input id="su-code" class="input" autocapitalize="characters" placeholder="ABCD-1234" required></label>
     <label class="field"><span>Adın</span><input id="su-name" class="input" autocomplete="name" required maxlength="80"></label>
@@ -467,7 +472,101 @@ function startEvents() {
 }
 
 /* ---------- başlık ve menü ---------- */
-const VIEW_T = { board: 'İşler', gallery: 'Galeri', camera: 'Kamera', map: 'Harita', admin: 'Yönetim', profile: 'Profil', report: 'Rapor' };
+const availability = {available:'Müsait',working:'İş başında',travel:'Yolda',break:'Molada',busy:'Meşgul',leave:'İzinli',off:'Mesai dışında'};
+let mailbox = null, mailSeq = 0;
+const dateTime = time => new Date(time).toLocaleString('tr-TR', {dateStyle:'medium',timeStyle:'short'});
+const unread = () => mailbox?.inbox.filter(n => !n.opened || (n.require_ack && !n.confirmed)).length || 0;
+
+async function syncMail() {
+  if (!S.me || offline()) return;
+  const uid = S.me.id, seq = ++mailSeq;
+  try {
+    const data = await api('GET','/api/notices');
+    if (seq !== mailSeq || S.me?.id !== uid) return;
+    if (JSON.stringify(mailbox) === JSON.stringify(data)) return;
+    mailbox = data;
+    renderHeader();
+    if (S.view === 'notices') renderMain();
+    for (const n of data.inbox.filter(n => !n.delivered)) {
+      await api('POST','/api/notices/action',{id:n.id,action:'deliver'});
+    }
+  } catch (e) { if (S.view === 'notices' && !mailbox) toast('Duyurular alınamadı.'); }
+}
+setInterval(() => { if (!document.hidden) syncMail(); }, 20000);
+
+function noticeBoard() {
+  if (!mailbox) return empty('clock','Duyurular yükleniyor', '<button class="btn" data-act="refreshMail">Yenile</button>');
+  const {inbox,sent,targets} = mailbox;
+  const tab = canDispatch() ? S.mailTab || 'inbox' : 'inbox';
+  const tabs = [['inbox','Gelen',inbox],['pending','Planlı',sent.filter(n=>n.pending)],['sent','Gönderilen',sent.filter(n=>!n.pending)]];
+  const items = tabs.find(a=>a[0]===tab)[2];
+  const attention = S.tasks.filter(t => t.status !== 'done' &&
+    (isLate(t) || t.rejected_reason || t.remind_on && t.remind_on <= todayStr() || t.status==='review' && right('review') || t.due===todayStr()));
+  return `<div class="bar"><h2 class="grow">Duyuru panosu</h2>
+    ${canDispatch() ? '<button class="btn primary" data-act="composeNotice">Yeni duyuru</button>' : ''}
+    <button class="btn" data-act="refreshMail">Yenile</button></div>
+    ${canDispatch() ? `<div class="tabs">${tabs.map(([k,label,rows])=>`<button data-act="mailTab" data-tab="${k}" aria-selected="${k===tab}">${label} · ${rows.length}</button>`).join('')}</div>` : ''}
+    ${items.map(n => {
+      const incoming = tab==='inbox', opened = !incoming || n.opened;
+      const btn = (act,label) => `<button class="btn" data-act="mailAction" data-id="${n.id}" data-mode="${act}">${label}</button>`;
+      return `<article class="panel stack notice-item"><div class="bar"><b class="grow">${esc(n.title)}</b>
+        ${incoming && !opened ? '<span class="pill">Yeni</span>' : ''}</div>
+        <small>${incoming ? esc(n.name)+' · ' : ''}${dateTime(n.due*1000)}</small>
+        ${opened ? `<p>${esc(n.message)}</p>` : btn('open','Duyuruyu aç')}
+        ${incoming ? (n.require_ack && opened ? (n.confirmed ? '<b>Onayladınız</b>' : btn('confirm','Okudum ve anladım')) : '') :
+          `<details><summary>${n.people.length} alıcı${n.pending ? '' : ' · '+n.people.filter(p=>p.opened).length+' okudu'}</summary>
+          ${n.people.map(p=>`<div class="set-row">${esc(targets[p.user_id])}<small>${p.confirmed?'Onayladı':p.opened?'Okudu':p.delivered?'İletildi':'Bekliyor'}</small></div>`).join('')}</details>
+          ${n.pending ? `<div class="bar"><button class="btn" data-act="composeNotice" data-id="${n.id}">Düzenle</button>${btn('cancel','İptal et')}</div>` : ''}`}
+        </article>`;
+    }).join('') || empty('chat','Bu bölümde duyuru yok')}
+    ${tab==='inbox' && attention.length ? '<h3>İş hatırlatmaları</h3>'+viewList(attention) : ''}`;
+}
+
+function composeNotice(id) {
+  const n = mailbox.sent.find(row=>row.id===id);
+  const people = Object.entries(mailbox.targets);
+  if (!people.length) { toast('Duyuru gönderebileceğin aktif kullanıcı yok.'); return; }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'task-dialog';
+  dialog.setAttribute('aria-label','Duyuru oluştur');
+  const date = n && new Date(n.due*1000);
+  const when = date ? dayStr(date)+'T'+pad(date.getHours())+':'+pad(date.getMinutes()) : '';
+  dialog.innerHTML = `<form class="stack"><h2>${n?'Duyuruyu düzenle':'Yeni duyuru'}</h2>
+    <label class="field">Başlık<input required maxlength="100" class="input" name="title" value="${esc(n?.title)}"></label>
+    <label class="field">Mesaj<textarea class="input" required name="message" maxlength="3000">${esc(n?.message)}</textarea></label>
+    <fieldset class="audience"><legend>Alıcılar</legend>
+      <label><input type="checkbox" name="everyone"> Tüm alt kullanıcılar</label>
+      ${people.map(([uid,name])=>`<label><input type="checkbox" name="users" value="${uid}" ${n?.people.some(p=>p.user_id===uid)?'checked':''}> ${esc(name)}</label>`).join('')}</fieldset>
+    <label class="field">Gönderim zamanı · Boşsa hemen<input class="input" type="datetime-local" name="due" value="${when}"></label>
+    <label><input type="checkbox" name="ack" ${n?.require_ack?'checked':''}> Okuma onayı iste</label>
+    <span role="alert"></span><div class="bar"><button type="button" class="btn">Vazgeç</button><button type="submit" class="btn primary">Gönder</button></div></form>`;
+  document.body.append(dialog);
+  const form = dialog.querySelector('form');
+  const send = form.querySelector('[type=submit]');
+  const update = () => { send.textContent = form.elements.due.value ? 'Planla' : 'Gönder'; };
+  update();
+  form.elements.due.onchange = update;
+  form.elements.everyone.onchange = e => form.querySelectorAll('[name=users]').forEach(x=>x.checked=e.target.checked);
+  form.querySelector('button').onclick = () => dialog.close();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const d = new FormData(form);
+    const due = d.get('due') ? Math.floor(new Date(d.get('due')).getTime()/1000) : null;
+    send.disabled = true;
+    try {
+      if (!d.getAll('users').length) throw new Error('En az bir alıcı seç.');
+      await api('POST','/api/notices',{title:d.get('title'),message:d.get('message'),users:d.getAll('users'),due,ack:d.has('ack'),replace:id});
+      dialog.close();
+      S.mailTab = due && due*1000>Date.now() ? 'pending' : 'sent';
+      await syncMail();
+      toast(S.mailTab==='pending'?'Duyuru planlandı':'Duyuru gönderildi');
+    } catch (err) { form.querySelector('[role=alert]').textContent = err.message; send.disabled=false; }
+  };
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+}
+
+const VIEW_T = { notices: 'Duyurular', board: 'İşler', gallery: 'Galeri', camera: 'Kamera', map: 'Harita', admin: 'Yönetim', profile: 'Profil', report: 'Rapor' };
 function renderHeader() {
   if (!S.me) return;
   const showProj = ['board', 'gallery'].includes(S.view) && S.projects.length > 1;
@@ -477,6 +576,7 @@ function renderHeader() {
       ${S.projects.map(p => `<option value="${p.id}"${S.project === p.id ? ' selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}</select>` : ''}
     ${offline() ? `<span class="ib warn" role="img" aria-label="Çevrimdışı" title="Çevrimdışı">${ic('cloudoff')}</span>` : ''}
     ${S.queueCount ? `<button class="ib warn" data-act="flush" aria-label="${S.queueCount} gönderim kuyrukta, şimdi yükle" title="Şimdi yükle">${ic('upload')}<span class="dotb">${S.queueCount}</span></button>` : ''}
+    <button class="ib mail-bell" data-act="go" data-view="notices" aria-label="Duyurular">${ic('bell')}${unread() ? `<span class="dotb">${unread()}</span>` : ''}</button>
     <button class="ib top-me" data-act="go" data-view="profile" aria-label="Profil" title="${esc(S.me.name)}"><span class="me">${esc(S.me.short)}</span></button>`;
 }
 function renderDock() {
@@ -490,22 +590,147 @@ function renderDock() {
 }
 
 /* ---------- işler ---------- */
+function workPanel(active, groups) {
+  const filter = (key, label) => `<button class="work-filter" data-act="heroCol" data-col="${key}" aria-pressed="${S.quick === key}">${esc(label)} <b>${groups[key].length}</b></button>`;
+  const dispatch = canDispatch();
+  const people = dispatch ? S.users.filter(u => groups['person-' + u.id]?.length)
+    .sort((a,b) => groups['person-' + b.id].length - groups['person-' + a.id].length) : [];
+  const top = people.length ? groups['person-' + people[0].id].length : 1;
+  return `<section class="work-panel">
+    <div class="work-line">
+      <button class="work-toggle" data-act="workToggle" aria-expanded="${!!S.workOpen}">
+        ${ic(dispatch ? 'users' : 'board', 's')}${dispatch ? 'Ekip iş yükü' : 'İşlerim'} · ${active.length}${ic('chevron','xs')}
+      </button>
+      ${groups.paused.length ? filter('paused','Bekleyen') : ''}${filter('urgent','Acil')}${dispatch ? filter('pool','Havuz') : filter('returned','Revizyon')}
+    </div>
+    ${S.workOpen ? `<div class="work-detail">
+      ${dispatch ? people.map(u => {
+        const key = 'person-' + u.id;
+        return `<button class="work-person" data-act="heroCol" data-col="${key}" aria-pressed="${S.quick === key}">
+          <span>${esc(u.name)}</span><progress max="${top}" value="${groups[key].length}"></progress><b>${groups[key].length}</b></button>`;
+      }).join('') || '<span class="muted">Atanmış aktif iş yok</span>' :
+        filter('progress','Devam eden') + filter('upcoming','Yaklaşan') + filter('done','Biten') +
+        '<button class="btn" data-act="go" data-view="camera">Fotoğraf çek</button>'}
+    </div>` : ''}
+  </section>`;
+}
+
+function taskPermissions() {
+  const labels = { due: 'Son tarih değiştirme', priority: 'Öncelik değiştirme',
+    review: 'Onay, ret, kapatma ve yeniden açma', delete: 'İş silme' };
+  return `<section class="panel stack"><h3>İş yetkileri</h3>
+    <span class="muted">Değişiklikler aynı roldeki herkes için geçerli olur. Kayıt erişimi değişmez.</span>
+    ${Object.entries(S.settings.task_rights || {}).map(([role, rules]) => `<details class="role-rules">
+      <summary>${roleBadge(role)} · ${Object.values(rules).filter(Boolean).length}/${Object.keys(rules).length} açık</summary>
+      ${Object.entries(rules).map(([action, enabled]) => `<label class="set-row">${labels[action]}
+        <span class="switch"><input type="checkbox" data-change="taskRight" data-role="${role}" data-rule="${action}" ${enabled ? 'checked' : ''}><span></span></span></label>`).join('')}
+    </details>`).join('')}</section>`;
+}
+
+function filtersPanel(ts) {
+  const f = S.filters || {};
+  const option = (k,v,name) => `<option value="${esc(v)}" ${f[k]===v?'selected':''}>${esc(name)}</option>`;
+  const select = (k,label,options) => `<label class="field">${label}<select name="${k}" class="select"><option value="">Tümü</option>${options.map(([v,name])=>option(k,v,name)).join('')}</select></label>`;
+  return `<details class="panel board-extra" ${S.filtersOpen?'open':''}>
+    <summary>Filtreler${Object.values(f).some(Boolean)?' · Etkin':''}${canDispatch()?' ve toplu işlemler':''} · ${ts.length} iş</summary>
+    <form class="stack" data-form="filters">
+      <div class="facts">
+      ${select('status','Durum',STATUSES.map(s=>[s.id,s.name]))}
+      ${select('person','Personel',S.users.map(u=>[u.id,u.name]))}
+      ${select('skill','Yetenek',S.skills.map(k=>[k.id,k.name]))}
+      ${select('priority','Öncelik',[['high','Acil'],['normal','Normal']])}
+      ${select('photo','Fotoğraf',[['yes','Var'],['no','Yok']])}
+      ${select('archive','Kayıtlar',[['archived','Yalnız arşiv']])}
+      <label class="field">İlk tarih<input class="input" type="date" name="from" value="${esc(f.from)}"></label>
+      <label class="field">Son tarih<input class="input" type="date" name="until" value="${esc(f.until)}"></label>
+      </div>
+      <div class="bar"><button class="btn primary">Uygula</button>
+      <button class="btn" type="button" data-act="resetFilters">Temizle</button>
+      <button class="btn" type="button" data-act="savedFilters">Kayıtlı filtre</button>
+      <label><input type="checkbox" name="save"> Filtreyi sakla</label></div>
+    </form>
+    ${canDispatch() && ts.length ? `<form class="stack" data-form="bulk">
+      <fieldset class="audience"><legend>İş seç · En fazla 100</legend>
+      <label><input type="checkbox" data-change="allTasks"> Tümünü seç</label>
+      ${ts.map(t=>`<label><input type="checkbox" name="ids" value="${t.id}" data-version="${t.version}">${esc(t.no_label)} · ${esc(t.title)}</label>`).join('')}</fieldset>
+      <div class="bar"><select class="select grow" name="field" aria-label="Toplu işlem" data-change="bulkField">
+        <option value="assignee_id">Personel ata</option>
+        ${right('priority')?'<option value="priority">Öncelik değiştir</option>':''}
+        ${right('due')?'<option value="due">Son tarihi değiştir</option>':''}
+        ${right('delete')?`<option value="archived">${f.archive?'Arşivden çıkar':'Tamamlananları arşivle'}</option>`:''}
+        <option value="report">Seçili işleri yazdır</option>
+      </select>
+      <div class="bulk-value">${bulkValue('assignee_id')}</div>
+      <button class="btn" type="submit">Seçime uygula</button></div>
+    </form>` : ''}
+  </details>`;
+}
+
+function bulkValue(key) {
+  if (key==='assignee_id') return `<select name="value" class="select" aria-label="Personel" required><option value="">Personel seç</option>${assignable().map(u=>`<option value="${u.id}">${esc(u.name)} · ${esc(availability[u.availability])}</option>`).join('')}</select>`;
+  if (key==='priority') return '<select class="select" name="value" aria-label="Öncelik"><option value="high">Acil</option><option value="normal">Normal</option></select>';
+  if (key==='due') return '<input class="input" type="date" name="value" aria-label="Son tarih" required>';
+  return '';
+}
+
+function planPanel(t) {
+  const children = S.tasks.filter(x=>x.parent_id===t.id);
+  const related = t.parent_id ? [task(t.parent_id),...children] : children;
+  const previous = S.tasks.filter(x=>x.id!==t.id && x.project_id===t.project_id && x.warranty>=todayStr() && x.status==='done');
+  const links = items => items.filter(Boolean).map(x=>`<button class="btn" data-act="open" data-id="${x.id}">${esc(x.no_label)} · ${stName(x.status)}</button>`).join('');
+  return `${previous.length?`<div class="note bar">Garantisi süren işler ${links(previous)}</div>`:''}
+    ${related.length?`<div class="bar">Bağlı işler ${links(related)}</div>`:''}
+    ${canDispatch() ? `<details class="delivery-fields"><summary>Bakım, garanti ve alt görevler</summary>
+      <div class="bar"><button class="btn" data-act="cloneTask">Şablon olarak kullan</button>
+      ${t.status!=='done'?'<button class="btn" data-act="childTask">Alt görev ekle</button>':''}</div>
+      <form class="stack" data-form="planning">
+        <label class="field">Garanti sonu<input class="input" name="warranty" type="date" value="${esc(t.warranty)}"></label>
+        <label class="field">Bakım sıklığı<select class="select" name="days">${[0,1,7,30,90,365].map(d=>`<option value="${d}" ${d===t.repeat_days?'selected':''}>${d?d+' günde bir':'Kapalı'}</option>`).join('')}</select></label>
+        <label class="field">Sonraki bakım<input class="input" name="repeat" type="date" value="${esc(t.repeat_on)}"></label>
+        ${right('review')?`<label><input type="checkbox" name="strict" ${t.strict_close?'checked':''}> Kapatırken önce ve sonra fotoğrafları, kontroller, alt görevler ve imza zorunlu</label>`:''}
+        <button class="btn primary">Planı kaydet</button>
+      </form></details>` : ''}`;
+}
+
+async function duplicateJob(subtask) {
+  const t = task(S.open);
+  const title = await taskDialog(subtask?'Alt görev':'Aynı müşteriye yeni iş','Başlık',
+    `<textarea required maxlength="160" class="input">${subtask?'':esc(t.title)}</textarea>`, 'Oluştur');
+  if (!title) return;
+  const r = await run(()=>api('POST','/api/tasks',{source:t.id,subtask,title,project_id:t.project_id}));
+  if (r) acts.open({dataset:{id:r.id}});
+}
 function viewBoard() {
-  const tasks = visibleTasks();
+  const f = S.filters || {};
+  const tasks = visibleTasks().filter(t=> !!t.archived===!!f.archive &&
+    (!f.person || f.person===t.assignee_id) && (!f.skill || f.skill===t.skill_id) &&
+    (!f.status || f.status===t.status) && (!f.priority || f.priority===t.priority) &&
+    (!f.photo || (f.photo==='yes')===!!t.photos.length) && (!f.from || t.due>=f.from) && (!f.until || t.due<=f.until));
   const mine = tasks.filter(t => canDispatch() || t.assignee_id === S.me.id);
   const groups = {
     today: mine.filter(t => t.status !== 'done' && t.due === todayStr()),
     late: mine.filter(isLate),
     review: mine.filter(t => t.status === 'review'),
   };
-  const ts = groups[S.quick] || tasks;
-  const summary = hero(groups);
+  const active = mine.filter(t => t.status !== 'done');
+  groups.paused = active.filter(t => t.hold_reason);
+  groups.urgent = active.filter(t => t.priority === 'high');
+  groups.pool = active.filter(isPool);
+  groups.returned = active.filter(t => t.rejected_reason);
+  groups.progress = active.filter(t => t.status === 'progress');
+  groups.upcoming = active.filter(t => t.due > todayStr());
+  groups.done = mine.filter(t => t.status === 'done');
+  for (const t of active) {
+    if (t.assignee_id) (groups['person-' + t.assignee_id] ??= []).push(t);
+  }
+  const ts = S.quick ? groups[S.quick] || [] : tasks;
+  const summary = hero(groups) + workPanel(active, groups);
   const modes = [['kanban', 'board', 'Pano'], ['list', 'list', 'Liste'], ['calendar', 'calendar', 'Takvim']];
   const head = `<div class="bar board-tools">
     <div class="search">${ic('search', 's')}<label class="vh" for="q">İşlerde ara</label><input id="q" class="input" type="search" placeholder="İşlerde ara" value="${esc(S.q)}" data-input="search" autocomplete="off"></div>
     <div class="seg" role="group" aria-label="Görünüm">${modes.map(([m, i, l]) => `<button data-act="mode" data-mode="${m}" aria-pressed="${(S.quick ? 'list' : S.boardMode) === m}" aria-label="${l}" title="${l}">${ic(i, 's')}</button>`).join('')}</div>
     ${canDispatch() && S.projects.length ? `<button class="btn primary icon" data-act="newTask" aria-label="Yeni iş" title="Yeni iş">${ic('plus')}</button>` : ''}
-  </div>`;
+  </div>${filtersPanel(ts)}`;
   if (!S.projects.length && canCust()) return head + empty('building', 'Henüz müşteri yok', `<button class="btn primary" data-act="admNew" data-kind="customer">${ic('plus', 's')}Müşteri ekle</button>`);
   if (!S.tasks.length) return head + empty('board', canDispatch() ? 'Henüz iş yok' : 'Sana atanmış iş yok',
     canDispatch() ? `<button class="btn primary" data-act="newTask">${ic('plus', 's')}İş aç</button>` : '');
@@ -537,7 +762,7 @@ function hero(groups) {
   </section>`;
 }
 function canAdvance(t) {
-  if (t.status === 'done') return false;
+  if (t.status === 'done' || (t.status === 'review' && !right('review'))) return false;
   if (canDispatch()) return !isPool(t) || isMgr();
   return t.assignee_id === S.me.id && t.status !== 'review';
 }
@@ -551,7 +776,10 @@ function card(t) {
     </div>
     ${pool && canDispatch() ? `<button class="claim" data-act="claim" data-id="${t.id}" aria-label="Üstlen" title="Üstlen">${ic('plus', 's')}</button>` : canAdvance(t) ? `<button class="adv" data-act="advance" data-id="${t.id}" aria-label="Sonraki duruma taşı" title="Sonraki duruma taşı">${ic('arrow', 's')}</button>` : ''}
     <div class="card-body">
-      <h3 class="${t.untitled ? 'untitled' : ''}">${esc(t.title)}</h3>
+      ${t.hold_reason ? '<b class="muted">Beklemede</b>' : ''}
+      ${t.checklist.length ? `<progress class="job-progress" max="${t.checklist.length}" value="${done}" aria-label="Kontrol listesi"></progress>` : ''}
+      <div class="card-heading"><h3 class="${t.untitled ? 'untitled' : ''}">${esc(t.title)}</h3>
+        <button class="ib" data-act="taskMenu" data-id="${t.id}" aria-label="İş işlemleri: ${esc(t.no_label)}">•••</button></div>
       <div class="meta">${skillChip(t.skill_id)}<span class="cust">${ic('pin', 'xs')}<span>${esc(p?.client || p?.short || '')}</span></span><span class="due ${dueCls(t)}">${dueLabel(t)}</span>${av(t.assignee_id)}</div>
     </div></article>`;
 }
@@ -640,7 +868,7 @@ function viewCamera() {
         <option value="new"${f.target === 'new' ? ' selected' : ''}>Yeni iş</option>
         ${targets.map(t => `<option value="${t.id}"${f.target === t.id ? ' selected' : ''}>${esc(t.no_label)} ${esc(t.title)}</option>`).join('')}</select></label>
       ${f.target === 'new' ? `<label class="field"><span>${ic('building', 'xs')}Müşteri</span><select id="cam-project" class="select" data-change="camProject">${S.projects.map(p => `<option value="${p.id}"${f.project === p.id ? ' selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}</select></label>${camNearLine()}
-        <label class="field"><span>${ic('pen', 'xs')}Başlık</span><input id="cam-title" class="input" placeholder="İsteğe bağlı" autocomplete="off" data-keep></label>` : ''}
+        <label class="field"><span>${ic('pen', 'xs')}Başlık</span><input id="cam-title" value="${esc(store.get('camera-'+S.me.id))}" class="input" placeholder="İsteğe bağlı" autocomplete="off" data-keep></label>` : ''}
       <button class="btn primary" data-act="camSubmit" ${n ? '' : 'disabled'}>${ic('upload', 's')}${label}</button>
       ${offline() ? `<div class="note">${ic('cloudoff', 's')}<span>Çevrimdışı: fotoğraflar kuyruğa alınır.</span></div>` : ''}
     </div>
@@ -863,7 +1091,54 @@ function startWatch(fly) {
 }
 
 /* ---------- rapor ---------- */
+function deliveryReport(t) {
+  const p = proj(t.project_id);
+  const pictures = [firstOf(t,'before'),lastOf(t,'progress') || lastOf(t,'issue'),lastOf(t,'after')].filter(Boolean);
+  const timeline = [[t.created_at,'İş açıldı']];
+  if (t.started) timeline.push([t.started,'Çalışma başladı']);
+  for (const a of t.activity) {
+    if (a.text.startsWith('Durumu “')) timeline.push([a.at,a.text.split(':')[0]]);
+    else if (a.text.startsWith('Onayladı')) timeline.push([a.at,'Onaylandı']);
+    else if (a.text.startsWith('Beklemeye aldı')) timeline.push([a.at,'Beklemeye alındı']);
+    else if (a.text.startsWith('Geri gönderdi')) timeline.push([a.at,'Revizyon istendi']);
+    else if (a.text === 'Çalışmaya devam etti') timeline.push([a.at,a.text]);
+  }
+  timeline.sort((a,b)=>a[0].localeCompare(b[0]));
+  return `<div class="bar no-print"><button class="btn" data-act="open" data-id="${t.id}">İşe dön</button>
+    <button class="btn" data-act="allReports">Müşteri raporları</button>
+    <button class="btn primary" data-act="print">PDF / Yazdır</button></div>
+    <article class="report delivery-page">
+      <div class="rep-head"><div><small>FotoTakip · ${esc(t.no_label)} · v${t.version}</small>
+      <h3>${t.status==='done'?'Servis teslim formu':'Servis durum raporu'}</h3></div><b>${stName(t.status)}</b></div>
+      <h2>${esc(t.title)}</h2>
+      <div class="delivery-facts"><div><small>Müşteri</small><b>${esc(p?.client||p?.name)}</b>${esc(p?.address)}</div>
+        <div><small>Sorumlu</small><b>${esc(nameOf(t.assignee_id))}</b>Hedef tarih · ${esc(t.due)}</div></div>
+      <h3>İş süreci</h3><div class="timeline">${timeline.map(([date,event])=>`<div><time>${dateTime(date)}</time> ${esc(event)}</div>`).join('')}</div>
+      <div class="delivery-images">${pictures.map(ph=>`<figure><img alt="${TYPES[ph.type]}" src="${full(ph.pid)}"><figcaption>${TYPES[ph.type]} · ${fmtTime(S.photos[ph.pid]?.taken_at)}</figcaption></figure>`).join('')}</div>
+      ${[['Yapılan işlemler ve sonuç',t.delivery],['Kullanılan malzemeler',t.materials],['Öneriler, eksikler ve garanti',t.advice]].filter(a=>a[1]).map(([label,text])=>`<section><h3>${label}</h3><p>${esc(text)}</p></section>`).join('')}
+      ${t.warranty?`<b>Garanti sonu · ${esc(t.warranty)}</b>`:''}
+      <div class="delivery-sign">${t.signature ? `<img alt="Müşteri imzası" src="/files/signature/${t.id}?v=${encodeURIComponent(t.signature.at)}"><div><b>${esc(t.signature.signer)}</b><br>${dateTime(t.signature.at)}</div>` : 'Müşteri imzası alınmadı'}</div>
+    </article>`;
+}
+
+function workActions(t) {
+  return `<section class="panel stack">
+    ${!['review','done'].includes(t.status) ? `<div class="bar">
+      ${t.hold_reason ? `<span class="note">Bekliyor · ${esc(t.hold_reason)} ${esc(t.remind_on)}</span>` : ''}
+      ${!t.started || t.hold_reason ? `<button class="btn" data-act="beginWork">${t.started?'Devam et':'Sahada başla'}</button>` : `<span>Başlangıç · ${fmtTime(t.started)}</span>`}
+      <button class="btn" data-act="pauseWork">Beklemeye al</button></div>` : ''}
+    ${planPanel(t)}
+    <details class="delivery-fields"><summary>Müşteriye teslim bilgileri</summary>
+      <form class="stack" data-form="delivery">
+      ${[['delivery','Yapılan işlemler ve sonuç'],['materials','Malzemeler'],['advice','Öneriler, eksikler ve garanti']].map(([key,label])=>`<label class="field">${label}<textarea class="input" name="${key}" maxlength="1200" data-keep id="pub-${t.id}-${key}">${esc(t[key])}</textarea></label>`).join('')}
+      <button class="btn primary">Kaydet ve önizle</button></form></details>
+    <button class="btn" data-act="deliveryPdf" data-id="${t.id}">${ic('report','s')}Teslim PDF’i</button>
+  </section>`;
+}
+
 function viewReport() {
+  if (S.reports) return '<div class="bar no-print"><button class="btn primary" data-act="print">Seçimi yazdır</button><button class="btn" data-act="go" data-view="board">İşlere dön</button></div>' + S.reports.map(task).filter(Boolean).map(t=>deliveryReport(t).slice(deliveryReport(t).indexOf('<article'))).join('');
+  if (S.reportTask && task(S.reportTask)) return deliveryReport(task(S.reportTask));
   const p = proj(S.repProj);
   if (!p) return empty('report', 'Rapor için müşteri yok');
   const ts = S.tasks.filter(t => t.project_id === p.id);
@@ -872,6 +1147,7 @@ function viewReport() {
   const missing = fin.filter(t => !(firstOf(t, 'before') && lastOf(t, 'after')));
   return `<div class="bar no-print"><label class="vh" for="rep-proj">Müşteri</label><select id="rep-proj" class="select grow" style="flex:1 1 200px" data-change="repProj">${S.projects.map(x => `<option value="${x.id}"${x.id === p.id ? ' selected' : ''}>${esc(x.client || x.name)}</option>`).join('')}</select>
     <button class="btn primary" data-act="print">${ic('download', 's')}PDF</button></div>
+  <div class="no-print bar">${ts.map(t=>`<button class="btn" data-act="deliveryPdf" data-id="${t.id}">${esc(t.no_label)} · Tek iş PDF</button>`).join('')}</div>
   <article class="report">
     <div class="rep-head"><div><h3>${esc(p.client || p.name)}</h3><div class="muted">${esc(p.address)}</div></div>
       <dl class="kv"><dt>Rapor tarihi</dt><dd class="num">${fmtDate(todayStr())} ${new Date().getFullYear()}</dd><dt>Hazırlayan</dt><dd>${esc(S.me.name)}</dd></dl></div>
@@ -895,6 +1171,7 @@ function viewProfile() {
   return `<section class="panel me-head"><div class="me-cover bgfill ${cur.kind}" style="${bgStyle(cur)}" aria-hidden="true"></div>
     <div class="me-id"><span class="avatar big">${esc(S.me.short)}</span><div class="grow" style="min-width:0"><h2>${esc(S.me.name)}</h2><div class="row muted">${roleBadge(S.me.role)}<span>@${esc(S.me.username)}</span></div></div></div></section>
   <section class="panel"><div class="sec-h"><h4>${ic('palette', 's')}Görünüm</h4></div><div class="styles" role="group" aria-label="Stil">${STYLES.map(sw).join('')}</div></section>
+  <label class="panel field">Çalışma durumum<select class="select" data-change="availability">${Object.entries(availability).map(([v,label])=>`<option value="${v}" ${user(S.me.id)?.availability===v?'selected':''}>${label}</option>`).join('')}</select></label>
   ${bgPicker()}
   <section class="panel menu">
     ${canDispatch() ? `<button class="mi" data-act="go" data-view="admin">${ic('shield')}<span><b>Yönetim</b></span>${ic('chevron', 's')}</button>` : ''}
@@ -965,7 +1242,7 @@ function userCard(u) {
   const edit = canManageUser(u);
   return `<div class="ucard ${u.active === false ? 'off' : ''}" ${edit ? `data-act="admEdit" data-kind="user" data-id="${u.id}" role="button" tabindex="0"` : ''} aria-label="${esc(u.name)}">
     <span class="avatar" style="width:46px;height:46px;font-size:15px">${esc(u.short)}</span>
-    <span style="min-width:0"><b>${esc(u.name)}</b><span class="sub">${roleBadge(u.role)}${u.active === false ? '<span class="pill bad">Pasif</span>' : ''}</span>
+    <span style="min-width:0"><b>${esc(u.name)}</b><span class="sub">${roleBadge(u.role)} ${esc(availability[u.availability])}${u.active === false ? '<span class="pill bad">Pasif</span>' : ''}</span>
       ${(u.skills || []).length ? `<span class="skills">${u.skills.map(s => skillChip(s)).join('')}</span>` : ''}</span>
     <span class="kpis" style="flex-direction:column;align-items:flex-end;gap:2px"><span title="Açık iş">${ic('board', 'xs')}${mineOpen.length}</span>${late ? `<span class="late" title="Geciken iş">${ic('clock', 'xs')}${late}</span>` : ''}
       ${edit && u.active !== false ? `<button class="btn" data-act="qr" data-kind="user" data-id="${u.id}" aria-label="Giriş QR kodu: ${esc(u.name)}">QR</button>` : ''}
@@ -1001,6 +1278,7 @@ function admSystem() {
     <div class="mi">${ic('sparkle')}<span><b>Otomatik onaya taşı</b><small>Önce ve sonra fotoğrafı, kanıtlar tamamsa</small></span><label class="switch"><input type="checkbox" id="sw-auto" data-change="autoRule" ${S.settings.auto_rule ? 'checked' : ''} aria-label="Otomatik onaya taşı"><span></span></label></div>
     ${can('owner') ? `<a class="mi" href="/api/backup">${ic('download')}<span><b>Yedek indir</b><small>Veritabanı ve fotoğraflar</small></span>${ic('chevron', 's')}</a>` : ''}
   </section>
+  ${can('owner') ? taskPermissions() : ''}
   ${can('owner') ? bgRules() : ''}
   ${can('owner') ? viewIntegrations() : ''}`;
 }
@@ -1104,11 +1382,13 @@ function deviceBackup(d) {
   const button = (action, label) => `<button class="btn" data-act="deviceBackup" data-action="${action}">${label}</button>`;
   return `<section class="stack"><h4>Yedekler</h4>
     <a class="mi" href="/drive-backup">${ic('upload')}<span><b>Google Drive’a yedekle</b><small>Google Drive’da hesabı ve klasörü seç</small></span>${ic('chevron','s')}</a>
+    <a class="mi" href="/import-backup">Drive veya telefondan ZIP yedeği yükle</a>
+    <a class="mi" href="/service-options">Sunucu ayarları ve durdurma</a>
     <h4>Telefonda günlük yedek</h4>
     <span>${d.stamp ? 'Son yedek · ' + new Date(d.stamp * 1000).toLocaleString('tr-TR') : 'Henüz yedek yok'}</span>
     <small>Uygulama çalışırken son günlük kopya saklanır. Uygulama silinirse bu kopya da silinir. Ayrı bir kopya için Yedek indir’i kullan.</small>
     ${d.error ? `<strong>${esc(d.error)}</strong>` : ''}
-    ${d.pending ? 'Uygulama tamamen kapatılıp açıldığında yedek geri yüklenecek.' + button('cancel', 'Geri yüklemeyi iptal et') :
+    ${d.pending ? 'Sunucu ayarlarından sunucuyu durdur ve uygulamayı yeniden aç.' + button('cancel', 'Geri yüklemeyi iptal et') :
       `<div class="bar">${button(d.enabled ? 'disable' : 'enable', d.enabled ? 'Günlük yedeği kapat' : 'Günlük yedeği aç')}
       ${button('save', 'Şimdi yedekle')}${d.stamp ? button('restore', 'Geri yükle') : ''}</div>`}
   </section>`;
@@ -1241,13 +1521,14 @@ function renderSheet() {
         ${p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${ic('phone', 'xs')}Ara</a>` : ''}${p?.lat != null ? `<a href="${dirUrl(p)}" target="_blank" rel="noopener">${ic('nav', 'xs')}Yol tarifi</a>` : ''}</div>
       ${p?.notes ? `<div class="note">${ic('chat', 's')}<span>${esc(p.notes)}</span></div>` : ''}
       <div class="facts">
-        <label class="field"><span>${ST_ICON[t.status]}Durum</span><select id="t-status" class="select" data-change="status" ${canEdit ? '' : 'disabled'}>${STATUSES.map(s => `<option value="${s.id}"${t.status === s.id ? ' selected' : ''}${!disp && s.id === 'done' ? ' disabled' : ''}>${s.name}</option>`).join('')}</select></label>
-        <label class="field"><span>${ic('user', 'xs')}Atanan</span><select id="t-assignee" class="select" data-change="assignee" ${disp ? '' : 'disabled'}><option value="">Havuz</option>${people.map(u => `<option value="${u.id}"${t.assignee_id === u.id ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>${ST_ICON[t.status]}Durum</span><select id="t-status" class="select" data-change="status" ${canEdit && (t.status !== 'done' || right('review')) ? '' : 'disabled'}>${STATUSES.map(s => `<option value="${s.id}"${t.status === s.id ? ' selected' : ''}${!right('review') && s.id === 'done' ? ' disabled' : ''}>${s.name}</option>`).join('')}</select></label>
+        <label class="field"><span>${ic('user', 'xs')}Atanan</span><select id="t-assignee" class="select" data-change="assignee" ${disp ? '' : 'disabled'}><option value="">Havuz</option>${people.map(u => `<option value="${u.id}"${t.assignee_id === u.id ? ' selected' : ''}>${esc(u.name)}${u.availability?' · '+esc(availability[u.availability]):''}</option>`).join('')}</select></label>
         <label class="field"><span>${ic('wrench', 'xs')}Yetenek</span><select id="t-skill" class="select" data-change="skill" ${disp ? '' : 'disabled'}><option value="">Belirtilmedi</option>${S.skills.map(k => `<option value="${k.id}"${t.skill_id === k.id ? ' selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>
-        <label class="field"><span>${ic('calendar', 'xs')}Son tarih</span><input id="t-due" type="date" class="input" value="${t.due}" data-change="due" ${canEdit ? '' : 'disabled'}></label>
-        <label class="field"><span>${ic('alert', 'xs')}Öncelik</span><select id="t-prio" class="select" data-change="priority" ${canEdit ? '' : 'disabled'}><option value="normal"${t.priority === 'normal' ? ' selected' : ''}>Normal</option><option value="high"${t.priority === 'high' ? ' selected' : ''}>Acil</option></select></label>
+        <label class="field"><span>${ic('calendar', 'xs')}Son tarih</span><input id="t-due" type="date" class="input" value="${t.due}" data-change="due" ${canEdit && right('due') ? '' : 'disabled'}></label>
+        <label class="field"><span>${ic('alert', 'xs')}Öncelik</span><select id="t-prio" class="select" data-change="priority" ${canEdit && right('priority') ? '' : 'disabled'}><option value="normal"${t.priority === 'normal' ? ' selected' : ''}>Normal</option><option value="high"${t.priority === 'high' ? ' selected' : ''}>Acil</option></select></label>
       </div>
       ${suggestions(t)}
+      ${canEdit ? workActions(t) : ''}
 
       <section class="viewer">
         ${ph ? `<div class="stage"><div class="shot ${S.annot ? 'annot' : ''}" data-act="shot">
@@ -1275,7 +1556,7 @@ function renderSheet() {
           <span class="cbar" id="cmp-bar" style="left:50%"></span><span class="knob" id="cmp-knob" style="left:50%">${ic('swap', 's')}</span><span class="lbl glass" style="left:10px">Önce</span><span class="lbl glass tg after" style="right:10px">Sonra</span>
           <label class="vh" for="cmp">Karşılaştırma kaydırıcısı</label><input type="range" id="cmp" min="0" max="100" value="50" data-input="cmp"></div></section>` : ''}
 
-      ${t.status === 'review' ? (disp ? `<section class="approve"><b class="row">${ic('shield', 's')}Onay bekliyor</b>
+      ${t.status === 'review' ? (right('review') ? `<section class="approve"><b class="row">${ic('shield', 's')}Onay bekliyor</b>
         <div class="bar"><button class="btn good" data-act="approve">${ic('check', 's')}Onayla</button><label class="vh" for="rej">Geri gönderme nedeni</label><input id="rej" class="input grow" style="flex:1 1 180px" placeholder="Geri gönderme nedeni" autocomplete="off" data-keep><button class="btn bad" data-act="reject">${ic('swap', 's')}Geri gönder</button></div></section>`
         : `<div class="note">${ic('clock', 's')}<span>Onay bekleniyor</span></div>`) : ''}
 
@@ -1300,7 +1581,7 @@ function renderSheet() {
           <button class="btn icon" data-act="sigClear" aria-label="Temizle" title="Temizle">${ic('x', 's')}</button><button class="btn primary" data-act="sigSave">${ic('check', 's')}Kaydet</button></div>` : ''}
       </section>
 
-      <section class="panel"><div class="sec-h"><h4>${ic('clock', 's')}Geçmiş</h4>${isMgr() ? `<button class="btn bad icon" data-act="delTask" aria-label="İşi sil" title="İşi sil">${ic('trash', 's')}</button>` : ''}</div>
+      <section class="panel"><div class="sec-h"><h4>${ic('clock', 's')}Geçmiş</h4>${right('delete') ? `<button class="btn bad icon" data-act="delTask" aria-label="İşi sil" title="İşi sil">${ic('trash', 's')}</button>` : ''}</div>
         <ul class="log">${[...t.activity].reverse().map(a => `<li><span class="num">${fmtTime(a.at)}</span><span><b style="font-weight:650">${esc(nameOf(a.by))}</b> ${esc(a.text)}</span></li>`).join('')}</ul></section>
     </div></div></div>`;
   const sh = box.querySelector('.sheet'); if (sh) sh.scrollTop = prevScroll;
@@ -1343,7 +1624,7 @@ function restoreInputs({ vals, focus }) {
 function renderMain() {
   if (S.view === 'map') { renderMapView(); return; }
   if (M.el) destroyMap();
-  const v = { board: viewBoard, gallery: viewGallery, camera: viewCamera, report: viewReport, profile: viewProfile, admin: viewAdmin }[S.view] || viewBoard;
+  const v = { notices: noticeBoard, board: viewBoard, gallery: viewGallery, camera: viewCamera, report: viewReport, profile: viewProfile, admin: viewAdmin }[S.view] || viewBoard;
   $('#main').innerHTML = `<div class="wrap">${v()}</div>`;
 }
 function measureChrome() {
@@ -1392,7 +1673,8 @@ function taskDialog(title, label, control, submit) {
         field.reportValidity();
         return;
       }
-      dialog.close(field.value.trim());
+      const remind = dialog.querySelector('#work-reminder');
+      dialog.close(remind ? JSON.stringify({reason:field.value.trim(),remind:remind.value}) : field.value.trim());
     };
     dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue); };
     dialog.showModal();
@@ -1406,7 +1688,10 @@ function askClosing(t) {
 
 async function moveTask(id, to) {
   const t = task(id); if (!t || t.status === to) return;
-  if (!canDispatch() && to === 'done') { toast('<b>Tamamlandı</b> durumuna ekip lideri ya da yönetici taşır. İşi <b>Onay</b>’a taşı.'); return; }
+  if (!right('review') && (to === 'done' || t.status === 'done')) {
+    toast('Bu durum değişikliği için onay yetkisi gerekiyor.');
+    return;
+  }
   if (to === 'done') {
     const select = $('#t-status');
     if (select && S.open === id) select.value = t.status;
@@ -1510,14 +1795,136 @@ async function shareQr(kind, uid) {
   } catch (e) { fail(e); }
 }
 
+function taskMenu(id) {
+  const t = task(id);
+  if (!t || !mine(t) || document.querySelector('dialog[open]')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'task-dialog card-menu';
+  dialog.setAttribute('aria-labelledby', 'menu-heading');
+  const menu = [];
+  function item(icon, label, action) {
+    menu.push(`<button type="button" class="menu-action" data-option="${action}">${ic(icon,'s')}${label}</button>`);
+  }
+  item('pen', 'Başlığı düzenle', 't-title');
+  if (canDispatch()) {
+    if (isPool(t)) item('users', 'Üstlen', 'claim');
+    item('user', isPool(t) ? 'Personel ata' : 'Atamayı değiştir', 't-assignee');
+  }
+  if (t.status !== 'done' || right('review')) item('board', 'Durumu değiştir', 't-status');
+  if (right('priority')) item('flag', t.priority === 'high' ? 'Normal önceliğe al' : 'Acil olarak işaretle', 'priority');
+  if (right('due')) item('calendar', 'Son tarihi değiştir', 't-due');
+  item('camera', 'Fotoğraf ekle', 'add-file');
+  item('chat', 'Not ekle', 'c-text');
+  item('report', 'Teslim PDF’i', 'pdf');
+  if (t.status === 'review' && right('review')) {
+    item('check', 'Onayla', 'approve');
+    item('swap', 'Geri gönder', 'rej');
+  }
+  if (right('delete')) item('trash', 'İşi sil', 'delete');
+  dialog.innerHTML = `<div class="row"><b class="grow" id="menu-heading">${esc(t.no_label)} · ${esc(t.title)}</b>
+    <button class="ib" aria-label="Kapat" data-option="close">${ic('x')}</button></div>
+    <div class="menu-items">${menu.join('')}</div>`;
+  dialog.onclose = () => dialog.remove();
+  dialog.onclick = e => {
+    const action = e.target.closest('[data-option]')?.dataset.option;
+    if (!action) { if (e.target === dialog) dialog.close(); return; }
+    dialog.close();
+    if (action === 'close' || !task(id)) return;
+    if (action === 'pdf') return acts.deliveryPdf({dataset:{id}});
+    if (action === 'claim') return acts.claim({dataset:{id}});
+    if (action === 'priority') {
+      const priority = t.priority === 'high' ? 'normal' : 'high';
+      return run(() => api('PATCH', `/api/tasks/${id}`, {priority, version: t.version}), 'Öncelik güncellendi');
+    }
+    acts.open({dataset:{id}});
+    if (action === 'delete') return acts.delTask();
+    if (action === 'approve') return acts.approve();
+    const el = document.getElementById(action);
+    if (!el || el.disabled) return;
+    if (action === 'add-file') { el.click(); return; }
+    el.focus({preventScroll: true});
+    el.scrollIntoView({block:'center'});
+    if (el.matches('select, input[type=date]')) {
+      try { el.showPicker?.(); } catch { /* Odaklanan alan elle açılabilir. */ }
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+let holdTimer;
+function cancelHold() { clearTimeout(holdTimer); }
+document.addEventListener('pointerdown', e => {
+  cancelHold();
+  const card = e.target.closest('.card');
+  if (!card || !e.isPrimary || e.button !== 0 || e.target.closest('button,a')) return;
+  holdTimer = setTimeout(() => {
+    if (!card.isConnected) return;
+    sw = null;
+    card.style.transform = '';
+    taskMenu(card.dataset.id);
+  }, 520);
+  const x = e.clientX, y = e.clientY;
+  const stop = new AbortController();
+  const end = () => { cancelHold(); stop.abort(); };
+  document.addEventListener('pointermove', p => {
+    if (Math.hypot(p.clientX - x, p.clientY - y) > 10) end();
+  }, {signal:stop.signal});
+  for (const name of ['pointerup','pointercancel','dragstart','scroll']) {
+    document.addEventListener(name, end, {signal:stop.signal, capture:true});
+  }
+});
+document.addEventListener('contextmenu', e => {
+  const card = e.target.closest('.card');
+  if (card && !e.target.closest('button')) {
+    e.preventDefault();
+    cancelHold();
+    taskMenu(card.dataset.id);
+  }
+});
+
 const acts = {
+  childTask: () => duplicateJob(true),
+  cloneTask: () => duplicateJob(false),
+  resetFilters: () => { S.filters=null; S.quick=''; S.filtersOpen=false; renderMain(); },
+  savedFilters: () => {
+    try { S.filters=JSON.parse(store.get('filter-'+S.me.id)); } catch { S.filters=null; }
+    if (!S.filters) { toast('Kayıtlı filtre yok.'); return; }
+    S.filtersOpen=true; S.quick=''; renderMain();
+  },
+  refreshMail: syncMail,
+  mailTab: a => { S.mailTab = a.dataset.tab; renderMain(); },
+  composeNotice: a => composeNotice(a.dataset.id),
+  mailAction: async a => {
+    const {id,mode:action} = a.dataset;
+    if (action==='cancel' && !confirm('Planlanan duyuru iptal edilsin mi?')) return;
+    try { await api('POST','/api/notices/action',{id,action}); await syncMail(); }
+    catch (err) { fail(err); }
+  },
+  beginWork: () => patchTask({work:'start'},'Çalışma başladı'),
+  pauseWork: async () => {
+    const t = task(S.open);
+    const reason = await taskDialog('Beklemeye al','Bekleme nedeni','<textarea class="input" required maxlength="300" placeholder="Malzeme, müşteri, hava koşulları…"></textarea><label class="field">Hatırlatma tarihi<input class="input" type="date" id="work-reminder"></label>', 'Kaydet');
+    if (reason && S.open === t.id) {
+      const data = JSON.parse(reason);
+      await patchTask({work:'pause',...data},'Beklemeye alındı');
+    }
+  },
+  allReports: () => { S.reportTask = null; renderMain(); },
+  deliveryPdf: a => {
+    const t = task(a.dataset.id);
+    S.reports=null; S.repProj = t.project_id; S.reportTask = t.id;
+    S.open = null; S.view = 'report'; render(); window.scrollTo(0,0);
+  },
+  taskMenu: a => taskMenu(a.dataset.id),
+  workToggle: () => { S.workOpen = !S.workOpen; renderMain(); },
   qr: a => shareQr(a.dataset.kind, a.dataset.id),
   logout: async () => {
     try { await api('POST', '/api/logout'); } catch {}
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },
-  go: a => { S.view = a.dataset.view; S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin' && S.admTab === 'system' && can('owner')) loadIntegrations(); },
+  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin' && S.admTab === 'system' && can('owner')) loadIntegrations(); },
   admTab: a => { S.admTab = a.dataset.tab; render(); if (S.admTab === 'system' && can('owner')) loadIntegrations(); },
   admArch: () => { S.admArch = !S.admArch; render(); },
   admNew: a => { S.modal = { kind: a.dataset.kind }; renderModal(); },
@@ -1614,6 +2021,7 @@ const acts = {
     if (S.cam.target === 'new') params.project_id = S.cam.project; else params.task_id = S.cam.target;
     const files = S.pending.map(p => p.blob);
     S.pending.forEach(p => URL.revokeObjectURL(p.url)); S.pending = [];
+    store.set('camera-'+S.me.id,'');
     const camTitle = $('#cam-title'); if (camTitle) camTitle.value = '';
     await submitPhotos(files, params);
     renderMain();
@@ -1704,7 +2112,12 @@ const acts = {
   camNewHere: () => { const g = S.here; S.view = 'map'; S.mapMode = 'new'; S.mapDetail = false; render(); if (g) { showMe(g, true); setPickPoint(g); } },
   cal: a => { const d = +a.dataset.d; if (d === 0) { const n = new Date(); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } else { const n = new Date(S.cal.y, S.cal.m + d, 1); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } render(); },
   theme: a => { S.theme = a.dataset.theme; store.set('ft-style', S.theme); applyTheme(); render(); api('PATCH', '/api/me', { theme: S.theme }).catch(() => {}); },
-  print: () => window.print(),
+  print: async () => {
+    const images = [...document.querySelectorAll('.report img')];
+    try { await Promise.all(images.map(i => i.decode())); }
+    catch { toast('Görseller yüklenemedi. Bağlantıyı kontrol et.'); return; }
+    if (window.FotoPrint) window.FotoPrint.printReport(); else window.print();
+  },
   heroCol: a => { S.quick = S.quick === a.dataset.col ? '' : a.dataset.col; render(); },
   bgPick: a => { const bg = a.dataset.bg; if (bg === 'photo') return; S.me.bg = bg; bgKey = ''; render(); run(() => api('PATCH', '/api/me', { bg }), 'Arka plan değişti'); },
   bgDel: () => run(() => api('DELETE', '/api/me/background'), 'Fotoğraf kaldırıldı'),
@@ -1716,6 +2129,8 @@ async function saveInteg(body, msg) {
   return true;
 }
 const changes = {
+  allTasks: el => el.form.querySelectorAll('[name=ids]').forEach(x=>x.checked=el.checked),
+  bulkField: el => { el.form.querySelector('.bulk-value').innerHTML=bulkValue(el.value); },
   tunMode: el => { S.integMode = el.value; renderIntegrations(); },
   hdrProj: el => { S.project = el.value; render(); },
   camFile: el => { for (const f of el.files) S.pending.push({ blob: f, url: URL.createObjectURL(f) }); el.value = ''; renderMain(); },
@@ -1724,7 +2139,14 @@ const changes = {
   camType: el => { S.cam.type = el.value; renderMain(); },
   title: el => { const t = task(S.open); const v = el.value.trim(); if (!v || v === t.title) return; patchTask({ title: v }); },
   status: el => { const t = task(S.open); moveTask(t.id, el.value); },
-  assignee: el => patchTask({ assignee_id: el.value || null }, 'Atama güncellendi'),
+  assignee: el => {
+    const state = user(el.value)?.availability;
+    if (['off','leave'].includes(state) && !confirm('Personel ' + availability[state].toLowerCase() + '. Yine de atansın mı?')) {
+      el.value = task(S.open).assignee_id || ''; return;
+    }
+    return patchTask({assignee_id:el.value || null},'Atama güncellendi');
+  },
+  availability: el => run(() => api('POST','/api/me/availability',{state:el.value}), 'Çalışma durumu kaydedildi'),
   skill: el => patchTask({ skill_id: el.value || null }, 'Yetenek güncellendi'),
   muRole: el => { const f = $('#mu-lead-f'); if (f) f.hidden = el.value !== 'field'; },
   due: el => { if (el.value) patchTask({ due: el.value }); },
@@ -1733,6 +2155,16 @@ const changes = {
   addFile: el => { const files = [...el.files]; el.value = ''; if (files.length) deviceGps().then(g => submitPhotos(files, { type: S.addType, task_id: S.open, lat: g?.lat ?? null, lng: g?.lng ?? null, acc: g?.acc ?? null })).then(r => { if (r?.photo_id && S.open === r.task_id) { S.active = r.photo_id; renderSheet(); } }); },
   check: el => run(() => api('PATCH', `/api/checklist/${el.dataset.cid}`, { done: el.checked }), r => r?.automation?.moved ? 'Tüm kanıtlar tamam · iş <b>Onay bekliyor</b>’a taşındı' : null),
   forceOffline: el => { S.forceOffline = el.checked; store.set('ft-force-offline', el.checked ? '1' : '0'); toast(el.checked ? 'Çevrimdışı test modu açık' : 'Çevrimdışı test modu kapalı'); render(); if (!el.checked) flushQueue(); },
+  taskRight: async el => {
+    const {role, rule: action} = el.dataset;
+    el.disabled = true;
+    const result = await run(() => api('PATCH', '/api/settings', {
+      task_right: {role, action, enabled: el.checked}
+    }), 'Yetki güncellendi');
+    if (!result) { el.checked = !el.checked; el.disabled = false; }
+    const updated = document.querySelector(`[data-role="${role}"][data-rule="${action}"]`);
+    if (updated) updated.closest('details').open = true;
+  },
   autoRule: el => run(() => api('PATCH', '/api/settings', { auto_rule: el.checked }), el.checked ? 'Otomasyon açık' : 'Otomasyon kapalı'),
   repProj: el => { S.repProj = el.value; render(); },
   bgFile: el => { const f = el.files[0]; el.value = ''; if (f) run(() => api('POST', '/api/me/background', f), 'Arka plan fotoğrafı yüklendi'); },
@@ -1740,6 +2172,41 @@ const changes = {
   skIcon: el => { const c = el.closest('form')?.querySelector(`input[name="ms-color"][value="${el.dataset.color}"]`); if (c) c.checked = true; }
 };
 const forms = {
+  planning: async form => {
+    const d = new FormData(form);
+    const data = {warranty:d.get('warranty')};
+    const t = task(S.open);
+    if (+d.get('days') !== t.repeat_days || d.get('repeat') !== (t.repeat_on || '')) {
+      data.repeat_days = +d.get('days');
+      data.repeat_on = d.get('repeat');
+      if (data.repeat_days && !data.repeat_on) { toast('Sonraki bakım tarihini seç.'); return; }
+    }
+    if (right('review')) data.strict_close = d.has('strict');
+    await patchTask(data, 'Plan kaydedildi');
+  },
+  filters: form => {
+    const d = new FormData(form), save = d.has('save');
+    d.delete('save');
+    S.filters = Object.fromEntries(d);
+    if (save) store.set('filter-'+S.me.id,JSON.stringify(S.filters));
+    S.quick=''; S.filtersOpen = true; renderMain();
+  },
+  bulk: async form => {
+    const d = new FormData(form), field=d.get('field');
+    const items = [...form.querySelectorAll('[name=ids]:checked')].map(e=>({id:e.value,version:+e.dataset.version}));
+    if (!items.length || items.length>100) { toast('1 ile 100 arasında iş seç.'); return; }
+    if (field==='report') {
+      S.reports = items.map(i=>i.id); S.view='report'; render(); window.scrollTo(0,0); return;
+    }
+    if (!confirm(items.length+' iş için değişiklik uygulansın mı?')) return;
+    const value = field==='archived' ? !S.filters?.archive : d.get('value');
+    await run(()=>api('POST','/api/bulk-tasks',{items,field,value}),'Seçilen işler güncellendi');
+  },
+
+  delivery: async form => {
+    const id = S.open;
+    if (await patchTask(Object.fromEntries(new FormData(form)), 'Teslim bilgileri kaydedildi')) acts.deliveryPdf({dataset:{id}});
+  },
   resetPw: async f => { const pw = document.getElementById('rp-' + f.dataset.uid).value; try { await api('POST', `/api/admin/users/${f.dataset.uid}/password`, { password: pw }); toast('Parola değiştirildi'); } catch (e) { fail(e); } loadIntegrations(); },
   mapCustomer: async () => {
     const v = id => document.getElementById(id).value.trim();
@@ -1785,6 +2252,7 @@ const forms = {
 
 /* ---------- olay dinleyiciler ---------- */
 document.addEventListener('click', e => {
+  if (document.querySelector('.card-menu[open]') && e.target.closest('.card')) return;
   if (swallowClick) { swallowClick = false; e.preventDefault(); return; }
   if (e.target.closest('a[href^="tel:"], a[href^="mailto:"]')) return;  // kart içindeki arama bağlantısı kartı açmasın
   const a = e.target.closest('[data-act]'); if (!a || a.tagName === 'LABEL') return;
@@ -1799,6 +2267,7 @@ document.addEventListener('submit', e => {
 });
 let searchTimer = null;
 document.addEventListener('input', e => {
+  if (e.target.id==='cam-title' && S.me) store.set('camera-'+S.me.id,e.target.value);
   const k = e.target.dataset?.input;
   if (k === 'cmp') { const v = e.target.value; $('#cmp-after').style.clipPath = `inset(0 0 0 ${v}%)`; $('#cmp-bar').style.left = v + '%'; $('#cmp-knob').style.left = v + '%'; }
   if (k === 'mapSearch') { S.mapQ = e.target.value; S.mapDetail = false; updateMapLayers(); renderMapPanel(); return; }
@@ -1832,8 +2301,8 @@ document.addEventListener('dragend', () => document.querySelectorAll('.dragging,
 let sw = null;
 document.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse') return;
-  const c = e.target.closest('.card'); if (!c || e.target.closest('.adv, .claim')) return;
-  const t = task(c.dataset.id); if (!t || !canAdvance(t) && !(isMgr() && t.status === 'done')) return;
+  const c = e.target.closest('.card'); if (!c || e.target.closest('button, a')) return;
+  const t = task(c.dataset.id); if (!t || !canAdvance(t) && !(right('review') && t.status === 'done')) return;
   sw = { id: c.dataset.id, x: e.clientX, y: e.clientY, el: c };
 });
 document.addEventListener('pointermove', e => { if (!sw) return; const dx = e.clientX - sw.x; if (Math.abs(e.clientY - sw.y) < 40) sw.el.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; });

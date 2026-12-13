@@ -12,6 +12,27 @@ canlı olay akışı da kullanıcının göremeyeceği işleri iletmez.
 
 from __future__ import annotations
 
+from . import db
+
+# Sahip yalnızca mevcut hakları daraltabilir. Görünürlük ayrıca denetlenir.
+TASK_RULES = {
+    "due": ("manager", "lead", "field"),
+    "priority": ("manager", "lead", "field"),
+    "review": ("manager", "lead"),
+    "delete": ("manager",),
+}
+
+
+def task_right(con, role, action):
+    return role == "owner" or (role in TASK_RULES[action] and
+        db.setting(con, f"task_right.{role}.{action}", "1") == "1")
+
+
+def task_matrix(con):
+    return {role: {a: task_right(con, role, a) for a, roles in TASK_RULES.items() if role in roles}
+            for role in ("manager", "lead", "field")}
+
+
 ROLES = ("owner", "manager", "lead", "field")
 RANK = {"owner": 4, "manager": 3, "lead": 2, "field": 1}
 ROLE_NAMES = {"owner": "Sahip", "manager": "Yönetici", "lead": "Ekip lideri", "field": "Teknisyen"}
@@ -62,7 +83,7 @@ def can_write_task(con, user, t) -> bool:
 
 def can_review(con, user, t) -> bool:
     """Onaylama / tamamlandı yapma: yönetici veya işi gören ekip lideri."""
-    return is_admin(user) or (user["role"] == "lead" and can_see_task(con, user, t))
+    return task_right(con, user["role"], "review") and can_see_task(con, user, t)
 
 
 def can_assign_to(con, user, target_id: str | None) -> bool:
@@ -141,3 +162,9 @@ def event_for(con, user, ev: dict) -> dict:
     if t is not None and can_see_task(con, user, t):
         return ev
     return {"type": "refresh"}
+
+
+def can_notify(actor, recipient):
+    if actor["id"] == recipient["id"] or RANK[actor["role"]] <= RANK[recipient["role"]]:
+        return False
+    return is_admin(actor) or (actor["role"] == "lead" and recipient["lead_id"] == actor["id"])
