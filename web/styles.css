@@ -830,3 +830,9 @@ a.btn.primary { color: var(--accent-ink); }
 .bulk-value:empty { display:none; }
 .delivery-fields form { padding-block:10px; }
 @media print { .delivery-page + .delivery-page { break-before:page; } }
+
+.modal .session-list { padding: 16px 18px 22px; }
+.session-list > small { color: var(--muted); line-height: 1.5; }
+.session-list .mi { gap: 8px; padding: 12px 0; }
+.session-list .mi small { margin-top: 4px; }
+.session-list .btn { white-space: normal; }

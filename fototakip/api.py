@@ -262,6 +262,36 @@ def login(req):
     return {"token": token, "user": {k: row[k] for k in ("id", "username", "name", "short", "role")}}
 
 
+def session_id(token):
+    return hashlib.sha256(token.encode()).hexdigest()[:32]
+
+
+@route("GET", "/api/me/sessions")
+def my_sessions(req):
+    rows = req.con.execute(
+        "SELECT token,created_at,expires_at FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC",
+        (req.user["id"], db.now()))
+    return {"sessions": [{"id": session_id(r["token"]), "current": r["token"] == req.token,
+                          "created": r["created_at"], "expires": r["expires_at"]} for r in rows]}
+
+
+@route("POST", "/api/me/sessions/revoke")
+def revoke_session(req):
+    target = text_field(req.json(), "id", max_len=32)
+    with db.tx(req.con):
+        uid = req.user["id"]
+        if target == "others":
+            req.con.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (uid, req.token))
+        else:
+            rows = req.con.execute("SELECT token FROM sessions WHERE user_id=? AND token<>? AND expires_at>?",
+                                   (uid, req.token, db.now()))
+            token = next((r[0] for r in rows if session_id(r[0]) == target), None)
+            if not token:
+                raise ApiError(404, "missing", "Oturum bulunamadı.")
+            req.con.execute("DELETE FROM sessions WHERE user_id=? AND token=?", (uid, token))
+    return {"ok": True}
+
+
 @route("POST", "/api/logout")
 def logout(req):
     auth.delete_session(req.con, req.token)
@@ -1231,6 +1261,8 @@ def upload_photo(req):
     lat/lng: cihaz konumu (EXIF'te konum yoksa kullanılır).
     """
     q, con, user = req.query, req.con, req.user
+    if q.get("account", user["id"]) != user["id"]:
+        raise ApiError(409, "account_changed", "Hesap değişti. Gönderim durduruldu.")
     ptype = q.get("type", "issue")
     if ptype not in TYPES:
         raise ApiError(400, "bad_type", "Fotoğraf türü before, progress, after veya issue olmalı.")

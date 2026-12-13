@@ -199,7 +199,7 @@ def build(R, raw):
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
            'item': 'ui.board', 'taskRight': 'ui.admin',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
-           'moveTask': 'ui.board', 'step': 'ui.sheet', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
+           'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
            'unlink': 'ui.sheet', 'comment': 'ui.sheet', 'ckAdd': 'ui.sheet', 'ckDel': 'ui.sheet', 'proof': 'ui.sheet', 'approve': 'ui.sheet',
            'reject': 'ui.sheet', 'sigSave': 'ui.sheet', 'delTask': 'ui.sheet', 'newTask': 'ui.board', 'pickSaveMove': 'ui.map', 'applySug': 'ui.map',
            'dismissSug': 'ui.map', 'check': 'ui.sheet', 'autoRule': 'ui.admin', 'mapCustomer': 'ui.map', 'password': 'ui.profile', 'user': 'ui.admin',

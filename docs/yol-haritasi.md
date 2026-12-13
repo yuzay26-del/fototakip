@@ -2,6 +2,13 @@
 
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
+## 1.1.0 uygulama durumu
+
+- **41 ve 58** Yeni çevrimdışı fotoğraflar kullanıcıya bağlandı. Sunucu da yükleme sırasında hesabı kontrol ediyor. Hata alan gönderimler korunuyor. Eski, sahipsiz kuyruk kayıtlarını otomatik gönderme kapatıldı. Fotoğraf dosyaları artık çevrimdışı önbellekten gösterilmiyor. Çevrimdışı iş listesi cihazda kalabildiğinden ortak cihazlarda çıkış yapın.
+- **42** Android Drive aktarımında parola korumalı FTK ve eski ZIP dosyalarından dönüş var. Günlük şifreli dış klasör yedeği, otomatik Drive aktarımı ve saklama süresi ayarları açık.
+- **57** Profilde oturumların başlangıç ve bitiş tarihleri, tekil ve toplu kapatma var. Canlı olay akışı da oturumu yeniden doğruluyor. Cihaz adı, biyometri ve ikinci doğrulama aşaması henüz yok.
+- Aşağıda 1.0.0 için belirtilen diğer eksikler sürüyor.
+
 ## 1.0.0 uygulama durumu
 
 - 1–9 için temel akışlar mevcut. Duyurular uygulama içindeki panoda gösterilir. Teslim raporunda tarayıcı veya Android yazdırma ekranından PDF kaydedilebilir. Sayfa sayısı içerik miktarına bağlıdır.

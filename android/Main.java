@@ -93,10 +93,7 @@ public class Main extends Activity {
     }
     if(u.toString().equals(base+"/drive-backup")){
      if(req.isForMainFrame() && req.hasGesture() && w.getUrl().startsWith(base+"/")){
-      new AlertDialog.Builder(Main.this).setTitle("Google Drive’a yedekle")
-       .setMessage("ZIP dosyası müşteri bilgilerini, fotoğrafları ve imzaları içerir. Dosya şifrelenmez. Google Drive ekranında hesabı ve klasörü kontrol edip Kaydet’e dokunun.")
-       .setNegativeButton("Vazgeç",null)
-       .setPositiveButton("Drive’ı aç",(dialog,which)->exportBackup(null)).show();
+      backupPassword(null);
      }
      return true;
     }
@@ -131,7 +128,39 @@ public class Main extends Activity {
  public void onRequestPermissionsResult(int n,String[] p,int[] g){
   if(n==3&&geo!=null){geo.invoke(geoOrigin,g.length>0&&g[0]==0,false);geo=null;}
  }
- void exportBackup(Uri dest){
+ EditText passwordField(String hint){
+  EditText field=new EditText(this);
+  field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+  field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+  field.setHint(hint);
+  return field;
+ }
+ void backupPassword(Uri source){
+  boolean save=source==null;
+  LinearLayout fields=new LinearLayout(this);
+  fields.setOrientation(LinearLayout.VERTICAL);
+  fields.setPadding(40,12,40,12);
+  EditText pass=passwordField("Yedek parolası"), again=passwordField("Parolayı tekrar yazın");
+  fields.addView(pass);
+  if(save)fields.addView(again);
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle(save?"Şifreli Drive yedeği":"Yedeği geri yükle")
+    .setMessage(save?"En az 12 karakter seçin. Parolayı ayrı saklayın. Unutursanız yedek açılamaz. Drive ekranında hesabı ve klasörü kontrol edin.":
+      "Yalnızca kendi yedeğinizi kullanın. Eski ZIP için parola alanını boş bırakın. Yeniden başlatınca mevcut kayıtlar kalıcı olarak değiştirilecek.")
+    .setView(fields).setNegativeButton("Vazgeç",null)
+    .setPositiveButton(save?"Drive’ı aç":"Geri yükle",null).create();
+  dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  dialog.show();
+  dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   if(save && (pass.length()<12 || !android.text.TextUtils.equals(pass.getText(),again.getText()))){
+    pass.setError("En az 12 karakter ve iki alanda aynı parola gerekli.");return;
+   }
+   char[] secret=new char[pass.length()];
+   pass.getText().getChars(0,pass.length(),secret,0);
+   pass.setText("");again.setText("");dialog.dismiss();
+   if(save)exportBackup(null,secret);else importBackup(source,secret);
+  });
+ }
+ void exportBackup(Uri dest,char[] secret){
   String cookies=CookieManager.getInstance().getCookie(base);
   Toast.makeText(this,"Yedek hazırlanıyor…",Toast.LENGTH_SHORT).show();
   new Thread(()->{
@@ -145,11 +174,12 @@ public class Main extends Activity {
     if(dest==null){
      File dir=DriveBackup.directory(this);
      dir.mkdirs();
-     archive=new File(dir,"FotoTakip-"+System.currentTimeMillis()+"-"+UUID.randomUUID()+".zip");
+     archive=new File(dir,"FotoTakip-"+System.currentTimeMillis()+"-"+UUID.randomUUID()+".ftk");
     }
     try(InputStream in=conn.getInputStream(); OutputStream out=dest==null?new FileOutputStream(archive):getContentResolver().openOutputStream(dest)){
      byte[] buf=new byte[65536];int count;long total=0;
-     while((count=in.read(buf))!=-1){out.write(buf,0,count);total+=count;}
+     if(dest==null)total=BackupCipher.encrypt(new BufferedInputStream(in,262144),out,secret);
+     else while((count=in.read(buf))!=-1){out.write(buf,0,count);total+=count;}
      if(total!=conn.getContentLengthLong())throw new IOException();
     }
     if(dest!=null){
@@ -161,13 +191,13 @@ public class Main extends Activity {
    }catch(Exception e){
     if(archive!=null)archive.delete();
     runOnUiThread(()->Toast.makeText(this,"Yedek hazırlanamadı. Oturumu ve boş alanı kontrol edin.",Toast.LENGTH_LONG).show());
-   }finally{if(conn!=null)conn.disconnect();}
+   }finally{Arrays.fill(secret,(char)0);if(conn!=null)conn.disconnect();}
   }).start();
  }
  void shareWithDrive(File archive){
   Uri uri=new Uri.Builder().scheme("content").authority(DriveBackup.AUTHORITY).appendPath(archive.getName()).build();
   Intent upload=new Intent(Intent.ACTION_SEND).setPackage("com.google.android.apps.docs")
-      .setType("application/zip").putExtra(Intent.EXTRA_STREAM,uri)
+      .setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM,uri)
       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
   upload.setClipData(ClipData.newRawUri("FotoTakip",uri));
   try{startActivity(upload);}
@@ -191,7 +221,7 @@ public class Main extends Activity {
    }).setNegativeButton("Vazgeç",null)
    .setNeutralButton("Sunucuyu durdur",(d,k)->stopServer()).show();
  }
- void importBackup(Uri uri){
+ void importBackup(Uri uri,char[] secret){
   String cookies=CookieManager.getInstance().getCookie(base);
   AlertDialog wait=new AlertDialog.Builder(this).setMessage("Yedek doğrulanıyor…").setCancelable(false).show();
   new Thread(()->{
@@ -201,7 +231,8 @@ public class Main extends Activity {
     try(InputStream in=getContentResolver().openInputStream(uri); FileOutputStream out=new FileOutputStream(tmp)){
      byte[] buf=new byte[65536];int n;long size=0;
      long limit=Math.min(8L<<30,data.getUsableSpace()-(32L<<20));
-     while((n=in.read(buf))!=-1){
+     if(secret.length>0)BackupCipher.decrypt(in,out,secret,limit);
+     else while((n=in.read(buf))!=-1){
       if((size+=n)>limit)throw new IOException();
       out.write(buf,0,n);
      }
@@ -227,21 +258,19 @@ public class Main extends Activity {
       .setCancelable(false).setPositiveButton("Durdur",(d,k)->stopServer()).show();
     });
    }catch(Exception e){
-    runOnUiThread(()->{wait.dismiss();Toast.makeText(this,"İçe aktarma doğrulanamadı. Yedeği, boş alanı ve oturumu kontrol edin.",Toast.LENGTH_LONG).show();});
-   }finally{if(conn!=null)conn.disconnect();tmp.delete();source.delete();}
+    runOnUiThread(()->{wait.dismiss();Toast.makeText(this,"İçe aktarma doğrulanamadı. Parolayı, dosyayı, boş alanı ve oturumu kontrol edin.",Toast.LENGTH_LONG).show();});
+   }finally{Arrays.fill(secret,(char)0);if(conn!=null)conn.disconnect();tmp.delete();source.delete();}
   }).start();
  }
  protected void onActivityResult(int n,int result,Intent i){
   if(n==5){
    if(result==RESULT_OK && i!=null && i.getData()!=null && "content".equals(i.getData().getScheme()))
-    new AlertDialog.Builder(this).setTitle("Yedeği geri yükle?")
-     .setMessage("Yalnızca kendi güvenilir FotoTakip ZIP yedeğinizi seçin. Yeniden başlatınca mevcut kayıtlar kalıcı olarak değiştirilecek ve oturumlar kapanacak.")
-     .setNegativeButton("Vazgeç",null).setPositiveButton("Geri yükle",(d,k)->importBackup(i.getData())).show();
+    backupPassword(i.getData());
    return;
   }
   if(n==4){
    if(result==RESULT_OK && i!=null && i.getData()!=null){
-    exportBackup(i.getData());
+    exportBackup(i.getData(),new char[0]);
    }
    return;
   }

@@ -256,9 +256,12 @@ async function run(fn, ok) {
   }
 }
 
+let authEpoch = 0;
 async function reload() {
+  const epoch = authEpoch;
   const d = await api('GET', '/api/bootstrap');
-  if (S.me?.id !== d.me.id) { mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; }
+  if (epoch !== authEpoch) return;
+  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
     tasks: d.tasks, photos: d.photos, settings: d.settings, loaded: true });
   syncMail();
@@ -295,16 +298,20 @@ const Q = {
   add(item) { return this.op('readwrite', s => s.add(item)); },
   all() { return this.op('readonly', s => s.getAll()); },
   del(id) { return this.op('readwrite', s => s.delete(id)); },
-  count() { return this.op('readonly', s => s.count()); }
+  put(item) { return this.op('readwrite', s => s.put(item)); },
+  async mine() {
+    const items = await this.all();
+    return items.filter(it => S.me && it.params.account === S.me.id);
+  }
 };
-async function refreshQueueCount() { try { S.queueCount = await Q.count(); } catch { S.queueCount = 0; } renderHeader(); renderDock(); }
+async function refreshQueueCount() { try { S.queueCount = (await Q.mine()).length; } catch { S.queueCount = 0; } renderHeader(); renderDock(); }
 
 /* Bir grup fotoğrafı sırayla yükler. İlk fotoğraf gerekirse işi oluşturur. */
 async function uploadGroup(files, params) {
   let taskId = params.task_id || null;
   const results = [];
   for (let i = 0; i < files.length; i++) {
-    const qp = new URLSearchParams({ type: params.type });
+    const qp = new URLSearchParams({ type: params.type, account: params.account });
     if (taskId) qp.set('task_id', taskId);
     else { qp.set('new_task', '1'); qp.set('project_id', params.project_id); if (params.title) qp.set('title', params.title); }
     if (params.lat != null) { qp.set('lat', params.lat); qp.set('lng', params.lng); if (params.acc != null) qp.set('acc', params.acc); }
@@ -313,7 +320,7 @@ async function uploadGroup(files, params) {
       taskId = r.task_id;
       results.push(r);
     } catch (e) {
-      if (e instanceof NetErr) { e.rest = files.slice(i); e.taskId = taskId; e.results = results; }
+      if (e instanceof Error) { e.rest = files.slice(i); e.taskId = taskId; e.results = results; }
       throw e;
     }
   }
@@ -325,24 +332,21 @@ async function enqueue(files, params) {
 }
 async function flushQueue() {
   if (S.flushing || offline() || !S.me) return;
-  let items;
-  try { items = await Q.all(); } catch { return; }
-  if (!items.length) return;
   S.flushing = true;
+  let items;
+  try { items = await Q.mine(); } catch { S.flushing = false; return; }
   let sent = 0;
   try {
     for (const it of items) {
+      if (it.params.account !== S.me?.id) break;
       try {
         await uploadGroup(it.files, it.params);
         await Q.del(it.id); sent++;
       } catch (e) {
-        if (e instanceof NetErr) {
-          if (e.results?.length) { await Q.del(it.id); await Q.add({ ...it, id: undefined, files: e.rest, params: { ...it.params, task_id: e.taskId } }); }
-          break;
-        }
+        if (e.results?.length) await Q.put({ ...it, files: e.rest, params: { ...it.params, task_id: e.taskId } });
         if (e.status === 401) { showLogin(); break; }
-        await Q.del(it.id);
-        toast(`Kuyruktaki bir fotoğraf yüklenemedi: ${esc(e.message)}`);
+        if (e instanceof NetErr || e.code === 'account_changed') break;
+        toast(`Gönderim kuyrukta tutuldu · ${esc(e.message)}`);
       }
     }
   } finally { S.flushing = false; }
@@ -422,6 +426,11 @@ async function doSetup() {
   }
 }
 function showLogin(msg = '') {
+  authEpoch++; es?.close(); es = null; clearTimeout(reloadTimer);
+  S.modal = null; renderModal(); S.integ = null; mailbox = null; mailSeq++;
+  S.queueCount = 0;
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  navigator.serviceWorker?.controller?.postMessage('clear-private');
   if (S.needsSetup) return showSetup(msg);
   S.me = null; S.loaded = false;
   $('#app').hidden = true; $('#sheet').hidden = true;
@@ -452,7 +461,7 @@ async function doLogin(username, password) {
     Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', quick: '', pending: [] });
     $('#login').hidden = true; $('#app').hidden = false;
     await reload();
-    startEvents();
+    startEvents(); refreshQueueCount();
     flushQueue();
   } catch (e) {
     const el = $('#lg-err');
@@ -465,6 +474,7 @@ let es = null;
 function startEvents() {
   if (es || !window.EventSource) return;
   es = new EventSource('/api/events');
+  es.addEventListener('revoked', () => showLogin('Oturumun kapatıldı.'));
   es.onmessage = ev => {
     try { const d = JSON.parse(ev.data); if (d.by !== S.me?.id) reloadSoon(); } catch {}
   };
@@ -490,7 +500,11 @@ async function syncMail() {
     for (const n of data.inbox.filter(n => !n.delivered)) {
       await api('POST','/api/notices/action',{id:n.id,action:'deliver'});
     }
-  } catch (e) { if (S.view === 'notices' && !mailbox) toast('Duyurular alınamadı.'); }
+  } catch (e) {
+    if (seq !== mailSeq || S.me?.id !== uid) return;
+    if (e.status === 401) return showLogin('Oturumun sona erdi.');
+    if (S.view === 'notices' && !mailbox) toast('Duyurular alınamadı.');
+  }
 }
 setInterval(() => { if (!document.hidden) syncMail(); }, 20000);
 
@@ -1177,6 +1191,7 @@ function viewProfile() {
     ${canDispatch() ? `<button class="mi" data-act="go" data-view="admin">${ic('shield')}<span><b>Yönetim</b></span>${ic('chevron', 's')}</button>` : ''}
     <button class="mi" data-act="go" data-view="report">${ic('report')}<span><b>Teslim raporu</b></span>${ic('chevron', 's')}</button>
     <button class="mi" data-act="qr" data-kind="user" data-id="${S.me.id}">${ic('user')}<span><b>Giriş QR kodum</b><small>Adres ve kullanıcı adı</small></span>${ic('chevron','s')}</button>
+    <button class="mi" data-act="sessions">${ic('shield')}<span><b>Açık oturumlar</b><small>Diğer oturumları gör ve kapat</small></span>${ic('chevron','s')}</button>
     <button class="mi" data-act="modal" data-kind="pw">${ic('key')}<span><b>Parola</b></span>${ic('chevron', 's')}</button>
     <button class="mi" data-act="flush" ${S.queueCount ? '' : 'disabled'}>${ic('upload')}<span><b>Yükleme kuyruğu</b><small>${S.queueCount ? `${S.queueCount} bekliyor` : 'Boş'}</small></span>${S.queueCount ? ic('chevron', 's') : ''}</button>
     <div class="mi">${ic('cloudoff')}<span><b>Çevrimdışı dene</b></span><label class="switch"><input type="checkbox" id="sw-off" data-change="forceOffline" ${S.forceOffline ? 'checked' : ''} aria-label="Çevrimdışı test modu"><span></span></label></div>
@@ -1294,10 +1309,26 @@ function bgRules() {
 }
 
 /* ---------- formlar (alttan açılan pencere) ---------- */
+function modalSessions(m) {
+  const others = m.rows.filter(r => !r.current);
+  return mHead(ic('shield'), 'Açık oturumlar') + `<div class="stack session-list">
+    <small>Başlangıç ve geçerlilik tarihleri gösterilir. Tanımadığın oturumları kapat.</small>
+    ${m.rows.map(r => `<div class="mi">${ic(r.current ? "lock" : "user")}<span><b>${r.current ? 'Bu oturum' : 'Diğer oturum'}</b><small>Giriş · ${dateTime(r.created)}</small>
+    <small>Bitiş · ${dateTime(r.expires)}</small></span>${r.current ? ic('check') : `<button class="btn" data-act="revokeSession" data-id="${r.id}">Kapat</button>`}</div>`).join('')}
+    ${others.length ? '<button class="btn" data-act="revokeSession" data-id="others">Diğer tüm oturumları kapat</button>' : ''}
+  </div>`;
+}
+async function showSessions() {
+  const uid = S.me?.id;
+  try {
+    const data = await api('GET', '/api/me/sessions');
+    if (uid && S.me?.id === uid) { S.modal = {kind:'sessions', rows:data.sessions}; renderModal(); }
+  } catch (e) { fail(e); }
+}
 function renderModal() {
   const box = $('#modal'), m = S.modal;
   if (!m) { box.hidden = true; box.innerHTML = ''; return; }
-  const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, pw: modalPw }[m.kind](m);
+  const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, sessions: modalSessions, pw: modalPw }[m.kind](m);
   box.hidden = false;
   box.innerHTML = `<div class="modal-wrap" data-act="modalBg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">${body}</div></div>`;
   if (!m.id) box.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio])')?.focus({ preventScroll: true });
@@ -1381,9 +1412,9 @@ function deviceBackup(d) {
   if (!d) return '';
   const button = (action, label) => `<button class="btn" data-act="deviceBackup" data-action="${action}">${label}</button>`;
   return `<section class="stack"><h4>Yedekler</h4>
-    <a class="mi" href="/drive-backup">${ic('upload')}<span><b>Google Drive’a yedekle</b><small>Google Drive’da hesabı ve klasörü seç</small></span>${ic('chevron','s')}</a>
-    <a class="mi" href="/import-backup">Drive veya telefondan ZIP yedeği yükle</a>
-    <a class="mi" href="/service-options">Sunucu ayarları ve durdurma</a>
+    <a class="mi" href="/drive-backup">${ic('upload')}<span><b>Google Drive’a şifreli yedekle</b><small>Google Drive’da hesabı ve klasörü seç</small></span>${ic('chevron','s')}</a>
+    <a class="mi" href="/import-backup">${ic('upload')}<span><b>Yedeği geri yükle</b><small>Drive veya telefondan FTK ya da ZIP seç</small></span>${ic('chevron','s')}</a>
+    <a class="mi" href="/service-options">${ic('shield')}<span><b>Sunucu ayarları</b><small>Otomatik başlatma, güç ve durdurma</small></span>${ic('chevron','s')}</a>
     <h4>Telefonda günlük yedek</h4>
     <span>${d.stamp ? 'Son yedek · ' + new Date(d.stamp * 1000).toLocaleString('tr-TR') : 'Henüz yedek yok'}</span>
     <small>Uygulama çalışırken son günlük kopya saklanır. Uygulama silinirse bu kopya da silinir. Ayrı bir kopya için Yedek indir’i kullan.</small>
@@ -1710,6 +1741,7 @@ function step(id, dir) {
 const patchTask = (body, msg) => { const t = task(S.open); return run(() => api('PATCH', `/api/tasks/${t.id}`, { ...body, version: t.version }), msg); };
 
 async function submitPhotos(files, params, { openAfter = true } = {}) {
+  params = { ...params, account: S.me.id };
   if (offline()) { await enqueue(files, params); toast(`Çevrimdışı: <b>${files.length} fotoğraf</b> kuyruğa alındı`); return null; }
   try {
     const res = await uploadGroup(files, params);
@@ -1724,7 +1756,7 @@ async function submitPhotos(files, params, { openAfter = true } = {}) {
     if (openAfter && !params.task_id) { S.open = last.task_id; S.active = null; renderSheet(); }
     return last;
   } catch (e) {
-    if (e instanceof NetErr) {
+    if (e instanceof NetErr && e.rest) {
       await enqueue(e.rest, { ...params, task_id: e.taskId || params.task_id });
       toast(`Bağlantı koptu: <b>${e.rest.length} fotoğraf</b> kuyruğa alındı`);
       if (e.results?.length) reload().catch(() => {});
@@ -1919,8 +1951,18 @@ const acts = {
   taskMenu: a => taskMenu(a.dataset.id),
   workToggle: () => { S.workOpen = !S.workOpen; renderMain(); },
   qr: a => shareQr(a.dataset.kind, a.dataset.id),
+  sessions: showSessions,
+  revokeSession: async a => {
+    if (!confirm(a.dataset.id === 'others' ? 'Diğer tüm oturumlar kapatılsın mı?' : 'Seçilen oturum kapatılsın mı?')) return;
+    try {
+      await api('POST', '/api/me/sessions/revoke', {id:a.dataset.id});
+      await showSessions();
+    } catch (e) { fail(e); }
+  },
   logout: async () => {
-    try { await api('POST', '/api/logout'); } catch {}
+    try { await api('POST', '/api/logout'); } catch (e) {
+      if (e.status !== 401) return toast('Çıkış doğrulanamadı. Bağlantıyı kontrol et ve tekrar dene.');
+    }
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },

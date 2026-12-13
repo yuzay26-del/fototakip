@@ -1,4 +1,4 @@
-# FotoTakip Android 1.0.0
+# FotoTakip Android 1.1.0
 
 Android 8 ve üzeri ARM64 cihazlar için yerel WebView ve Python sunucusu. Ekran kapansa da sunucu Android ön plan servisinde çalışır. Bildirim izni verildiğinde kalıcı bildirimden durdurabilirsiniz. **Yönetim → Sistem → Bağlantılar → Sunucu ayarları ve durdurma** altında açılışta başlatma ve işlemciyi uyanık tutma seçenekleri bulunur. İkisi de başlangıçta kapalıdır. Uyanık tutma pil tüketir. Android pil kısıtlamaları, zorla durdurma ve üretici ayarları erişimi veya yedeklemeyi kesebilir.
 
@@ -13,11 +13,13 @@ Sahip hesabında **Yönetim → Sistem → Bağlantılar** bölümünü açın.
 
 ## Yedekler
 
-**Google Drive’a yedekle** bir ZIP oluşturur ve Google Drive uygulamasına salt okunur dosya izniyle iletir. Google Drive yüklü olmalıdır. Gerekirse Google oturumunu açın, hesabı ve klasörü kontrol edin, Kaydet’e dokunun. Yükleme sonucunu Drive’da kontrol edin. FotoTakip Google parolası veya Drive erişim anahtarı saklamaz. Her yükleme için kullanıcı etkileşimi gerekir.
+**Google Drive’a şifreli yedekle** en az 12 karakterli ayrı bir parola ister, şifreli bir FTK dosyası oluşturur ve Google Drive uygulamasına salt okunur dosya izniyle iletir. Google Drive yüklü olmalıdır. Gerekirse Google oturumunu açın, hesabı ve klasörü kontrol edin, Kaydet’e dokunun. Yükleme sonucunu Drive’da kontrol edin. FotoTakip Google parolası veya Drive erişim anahtarı saklamaz. Her yükleme için kullanıcı etkileşimi gerekir.
+
+Parolayı güvenli bir parola yöneticisinde saklayın. FotoTakip parolayı kaydetmez ve kayıp parolayı kurtaramaz. FTK biçimi PBKDF2-HMAC-SHA256 (600.000 yineleme, rastgele 16 bayt tuz) ve AES-256-GCM kullanır. Her blok ve bitiş kaydı doğrulanır. **Yedek indir** ile alınan normal ZIP ve yerel günlük kopya bu parola korumasına sahip değildir.
 
 Günlük yedek etkinse çalışan servis 15 dakikada bir kontrol ederek en son günlük kopyayı telefonun özel alanında saklar. Bu kopya otomatik olarak Drive’a gönderilmez.
 
-Yeni telefonda ilk kurulum ekranında **Drive veya telefondan yedek yükle** seçeneğine dokunun. Kurulu cihazda önce sahip hesabıyla Bağlantılar bölümünden mevcut verileri ayrıca yedekleyin. ZIP yükleme seçeneğiyle Android dosya seçicide Drive’ı veya indirdiğiniz ZIP dosyasını seçin. Yalnız kendi güvenilir yedeğinizi kullanın. Arşiv ve açılmış içerik için ayrı ayrı en fazla 8 GiB ve yeterli boş alan gerekir. Dosyalar ve veritabanı doğrulandıktan sonra sunucuyu durdurup uygulamayı yeniden açın. **Yeni sunucu açılınca önceki kayıtlar silinir.** Yedekteki kullanıcı bilgileriyle giriş yapın. Oturumlar silinir, tünel ve API anahtarları yeniden girilir. Uygulamayı kaldırmadan önce harici yedek alın. Dışa aktarılan ZIP şifrelenmemiş müşteri bilgileri, fotoğraflar, hesap parola özetleri ve imzalar içerir. Oturumlar ve gizli entegrasyon anahtarları dahil edilmez.
+Yeni telefonda ilk kurulum ekranında **Drive veya telefondan yedek yükle** seçeneğine dokunun. Kurulu cihazda önce sahip hesabıyla Bağlantılar bölümünden mevcut verileri ayrıca yedekleyin. Android dosya seçicide Drive’dan veya telefondan FTK dosyasını seçin ve yedek parolasını yazın. Şifresiz ZIP dosyası için parola alanını boş bırakın. Yalnız kendi güvenilir yedeğinizi kullanın. Arşiv ve açılmış içerik için ayrı ayrı en fazla 8 GiB ve yeterli boş alan gerekir. Dosyalar ve veritabanı doğrulandıktan sonra sunucuyu durdurup uygulamayı yeniden açın. **Yeni sunucu açılınca önceki kayıtlar silinir.** Yedekteki kullanıcı bilgileriyle giriş yapın. Oturumlar silinir, tünel ve API anahtarları yeniden girilir. Uygulamayı kaldırmadan önce harici yedek alın. Dışa aktarılan ZIP şifrelenmemiş müşteri bilgileri, fotoğraflar, hesap parola özetleri ve imzalar içerir. Oturumlar ve gizli entegrasyon anahtarları dahil edilmez.
 
 ## Paket bileşenleri
 
@@ -44,3 +46,13 @@ Linux x86_64 üzerinde OpenJDK 17 (keytool dahil), Python 3 ve pip, Bash, curl, 
 Betik SDK 35, ECJ, Zig, CPython ve cloudflared paketlerini indirir ve `dependencies.sha256` ile denetler. Termux deposundan eski paket kaldırılırsa önceki yayın içindeki aynı cloudflared dosyasını ayrı SHA-256 kontrolüyle kullanır. Önbellek için `FT_CACHE` belirtilebilir. Varsayılan çıktı `build/FotoTakip.apk` her derlemede yeni geçici test anahtarıyla imzalanır. Bu test paketi kurulu resmi sürümün üzerine yüklenemez.
 
 Güncelleme imzası için mevcut özel anahtar ve parola dosyasını depo dışında saklayın. `FT_KEYSTORE`, `FT_PASS_FILE` ve isteğe bağlı `FT_OUTPUT` değişkenlerinde mutlak yollar kullanın. Kaynak koddan derleme, özgün imzalama anahtarını geri getirmez. APK dosyalarını Git geçmişine eklemeyin.
+
+## Şifreleme testi
+
+JDK kurulu bir bilgisayarda depo kökünde çalıştırın.
+
+```bash
+mkdir -p build/test
+javac -d build/test android/BackupCipher.java tests/BackupCipherTest.java
+java -cp build/test tr.fototakip.mobile.BackupCipherTest
+```

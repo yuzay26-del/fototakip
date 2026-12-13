@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", f.mime)
             self.send_header("Content-Length", str(size))
-            self.send_header("Cache-Control", "private, max-age=31536000, immutable" if f.immutable else "no-cache")
+            self.send_header("Cache-Control", "private, no-store")
             if f.mime == "image/svg+xml":
                 self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
             if f.download:
@@ -240,9 +240,18 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             while not self.server.stopping.is_set():
                 try:
-                    ev = perms.event_for(vcon, user, q.get(timeout=15))
-                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                    event = q.get(timeout=15)
                 except queue.Empty:
+                    event = None
+                user = auth.user_for_token(vcon, self._token())
+                if not user:
+                    self.wfile.write(b"event: revoked\ndata: {}\n\n")
+                    self.wfile.flush()
+                    break
+                if event is not None:
+                    ev = perms.event_for(vcon, user, event)
+                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                else:
                     self.wfile.write(b": ping\n\n")
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):

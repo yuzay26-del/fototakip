@@ -128,6 +128,33 @@ class ApiTest(unittest.TestCase):
         return next(p for p in boot["projects"] if p["short"] == short)
 
     # ---- temel ----
+    def test_my_sessions(self):
+        first, second, other = self.c("saha1"), self.c("saha1"), self.c("saha2")
+        path = "/api/me/sessions"
+        rows = first.call("GET", path)[1]["sessions"]
+        self.assertNotIn(first.token, str(rows))
+        self.assertEqual(sum(r["current"] for r in rows), 1)
+        def current(cl):
+            return next(r["id"] for r in cl.call("GET", path)[1]["sessions"] if r["current"])
+        def revoke(sid):
+            return first.call("POST", path+"/revoke", {"id": sid})[0]
+        self.assertEqual(revoke(current(first)), 404)
+        self.assertEqual(revoke(current(other)), 404)
+        self.assertEqual(first.call("POST", "/api/photos?account=wrong", raw=JPEG_A)[0], 409)
+        stream = urllib.request.Request(self.base+"/api/events", headers={"Authorization":"Bearer "+second.token})
+        with urllib.request.urlopen(stream, timeout=5) as response:
+            self.assertEqual(response.readline(), b"retry: 3000\n")
+            response.readline()
+            self.assertEqual(revoke(current(second)), 200)
+            self.server.bus.publish({"type":"refresh"})
+            self.assertEqual(response.readline(), b"event: revoked\n")
+        self.assertEqual(second.call("GET", path)[0], 401)
+        third = self.c("saha1")
+        self.assertEqual(revoke("others"), 200)
+        self.assertEqual(third.call("GET", path)[0], 401)
+        self.assertEqual(other.call("GET", path)[0], 200)
+        self.assertEqual(first.call("GET", path)[0], 200)
+
     def test_health_and_static(self):
         cl = self.c()
         status, body = cl.call("GET", "/api/health")

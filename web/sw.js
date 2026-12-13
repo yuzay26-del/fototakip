@@ -1,6 +1,6 @@
 /* FotoTakip service worker: uygulama kabuğunu ve son verileri önbellekte tutar.
    Yalnızca güvenli bağlamda (https veya localhost) çalışır. */
-const VERSION = 'ft-1.0.0';
+const VERSION = 'ft-1.1.0';
 const TILES = 'ft-tiles';
 const TILE_LIMIT = 800; // yaklaşık 15-20 MB
 const SHELL = ['/', '/app.js', '/vendor/qrcode.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/palettes.json', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
@@ -17,7 +17,8 @@ const networkFirst = async req => {
   const cache = await caches.open(VERSION);
   try {
     const res = await fetch(req);
-    if (res.ok) cache.put(req, res.clone());
+    if (res.status === 401 || res.status === 403) await cache.delete(req);
+    if (res.ok) await cache.put(req, res.clone()).catch(() => {});
     return res;
   } catch (err) {
     const hit = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
@@ -27,14 +28,9 @@ const networkFirst = async req => {
   }
 };
 
-const cacheFirst = async req => {
-  const cache = await caches.open(VERSION);
-  const hit = await cache.match(req);
-  if (hit) return hit;
-  const res = await fetch(req);
-  if (res.ok) cache.put(req, res.clone());
-  return res;
-};
+self.addEventListener('message', e => {
+  if (e.data === 'clear-private') e.waitUntil(caches.open(VERSION).then(cache => cache.delete('/api/bootstrap')));
+});
 
 /* Harita karoları: bakılan bölgeler önbellekte kalır, internet yokken de görünür.
    OpenStreetMap kurallarına uygun olarak toplu indirme yapılmaz; yalnızca görüntülenen karolar saklanır. */
@@ -58,6 +54,6 @@ self.addEventListener('fetch', e => {
   if (url.hostname === 'tile.openstreetmap.org') { e.respondWith(tile(req)); return; }
   if (url.origin !== location.origin) return;
   if (url.pathname === '/api/events' || url.pathname === '/api/backup') return;
-  if (url.pathname.startsWith('/files/') && !url.pathname.startsWith('/files/signature/')) { e.respondWith(cacheFirst(req)); return; }
+  if (url.pathname.startsWith('/files/')) { e.respondWith(fetch(req, { cache: 'no-store' })); return; }
   if (url.pathname === '/api/bootstrap' || req.mode === 'navigate' || SHELL.includes(url.pathname)) { e.respondWith(networkFirst(req)); return; }
 });

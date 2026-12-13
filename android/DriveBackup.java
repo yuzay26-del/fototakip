@@ -6,7 +6,7 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import java.io.*;
 
-/** Tek bir geçici ZIP için salt okunur URI. İzin yalnız Drive etkinliğine verilir. */
+/** Tek bir geçici şifreli yedek için salt okunur URI. İzin yalnız Drive etkinliğine verilir. */
 public class DriveBackup extends ContentProvider {
  static final String AUTHORITY="tr.fototakip.mobile.backup";
  static final long TTL=24L*60*60*1000;
@@ -19,10 +19,10 @@ public class DriveBackup extends ContentProvider {
   if(files!=null)for(File f:files)if(System.currentTimeMillis()-f.lastModified()>TTL)f.delete();
  }
  public boolean onCreate(){return true;}
- public String getType(Uri uri){return "application/zip";}
+ public String getType(Uri uri){return "application/octet-stream";}
  private File file(Uri uri){
   String name=uri.getLastPathSegment();
-  if(uri.getPathSegments().size()!=1 || name==null || !name.matches("FotoTakip-[0-9]+-[a-f0-9-]{36}\\.zip"))
+  if(uri.getPathSegments().size()!=1 || name==null || !name.matches("FotoTakip-[0-9]+-[a-f0-9-]{36}\\.ftk"))
    throw new IllegalArgumentException();
   File f=new File(directory(getContext()),name);
   if(!f.isFile() || System.currentTimeMillis()-f.lastModified()>TTL)throw new IllegalArgumentException();
