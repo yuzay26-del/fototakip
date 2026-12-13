@@ -10,9 +10,12 @@ fototakip-yedek-*.zip
 node_modules/
 test-results/
 secrets.json
+# İmza anahtarı, APK ve yerel derleme dosyaları asla depoya girmez
 *.apk
 *.idsig
 *.p12
 *.jks
 *.keystore
+keystore.properties
+local.properties
 build/
