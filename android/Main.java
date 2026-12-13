@@ -210,6 +210,16 @@ public class Main extends Activity {
   startService(new Intent(this,ServerService.class).setAction("stop"));
   finishAndRemoveTask();
  }
+ /** Pil optimizasyonu açıkken Android ekran kapalıyken ağı keser; ekip sunucuya ulaşamaz. */
+ void askBatteryExemption(){
+  if(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))return;
+  new AlertDialog.Builder(this).setTitle("Arka planda çalışma")
+   .setMessage("Ekran kapalıyken ekibin sunucuya ulaşabilmesi için FotoTakip pil optimizasyonundan muaf tutulmalı. Samsung, Xiaomi ve Huawei'de ayrıca pil ayarlarından uygulamanın \"uyku moduna\" alınmadığını kontrol edin.")
+   .setPositiveButton("İzin ver",(d,k)->{
+    try{startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName())));}
+    catch(ActivityNotFoundException e){Toast.makeText(this,"Pil ayarlarından FotoTakip'i \"Kısıtlanmamış\" yapın.",Toast.LENGTH_LONG).show();}
+   }).setNegativeButton("Sonra",null).show();
+ }
  void serviceOptions(){
   SharedPreferences prefs=getSharedPreferences("service",0);
   boolean[] flags={prefs.getBoolean("boot",false),prefs.getBoolean("wake",false)};
@@ -218,6 +228,7 @@ public class Main extends Activity {
    .setPositiveButton("Kaydet",(d,k)->{
     prefs.edit().putBoolean("boot",flags[0]).putBoolean("wake",flags[1]).apply();
     startService(new Intent(this,ServerService.class).setAction("settings"));
+    if(flags[0]||flags[1])askBatteryExemption();
    }).setNegativeButton("Vazgeç",null)
    .setNeutralButton("Sunucuyu durdur",(d,k)->stopServer()).show();
  }
