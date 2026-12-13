@@ -73,7 +73,8 @@ class YetkiTest(unittest.TestCase):
     def test_field_permissions(self):
         cl = self.c("saha1")
         me = cl.boot()["me"]
-        self.assertEqual(me["perms"], {"admin": False, "owner": False, "lead": False, "customers": False, "roles": [], "trash": False})
+        self.assertEqual(me["perms"], {"admin": False, "owner": False, "lead": False, "customers": False, "roles": [], "trash": False,
+                                       "audit": False})
         self.assertEqual(cl.call("GET", "/api/trash")[0], 403)
         self.assertEqual(cl.call("POST", "/api/users", {"username": "x1", "name": "X", "password": "uzun-parola"})[0], 403)
         self.assertEqual(cl.call("POST", "/api/projects", {"name": "Yeni"})[0], 403)

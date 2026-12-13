@@ -2,6 +2,12 @@
 
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
+## 1.4.0 uygulama durumu
+
+- **56** İşlem geçmişi var (`fototakip/audit.py`, şema 8). Kişi, rol, ekip, yetenek, durum, parola sıfırlama, iş yetkileri, sistem ayarları, tünel ve yapay zekâ bağlantıları, DNS, müşteri ve yetenek kayıtları, çöp kutusu (taşıma, geri alma, kalıcı ve süresi dolan silme), toplu işlemler, yedek indirme, telefon yedeği ve geri yükleme planı kişi, zaman, önceki ve yeni değerle kaydedilir. Gizli değerler yalnızca "değişti" olarak yazılır. Yalnızca sahip görür; türe göre süzülür ve sayfalanır. Kayıtlar 365 gün ve en fazla 20 000 satır tutulur.
+- **57** Hatalı girişler, pasif hesapla giriş denemeleri ve giriş kilitlenmesi işlem geçmişine düşer. Dışarıdan doldurulmasın diye hatalı giriş kayıtları dakikada 60 ile sınırlı. Cihaz adı, biyometri ve iki aşamalı doğrulama hâlâ açık.
+- İşin kendi alan değişiklikleri (son tarih, öncelik, atama, durum) iş ekranındaki geçmişte kalır; 56'nın "gerekçe" alanı yalnızca kapanış ve retlerde zorunlu.
+
 ## 1.3.0 uygulama durumu
 
 - **42** Günlük ve dışa aktarılan ZIP arşivlerinde kayıtların işaret ettiği dosyalar, boyutlar, SQLite bütünlüğü ve arşiv CRC değerleri denetleniyor. Bu kontroller fotoğrafların görsel kalitesini veya tüm bozulma türlerini saptamaz.

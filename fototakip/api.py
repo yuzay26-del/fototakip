@@ -15,7 +15,7 @@ import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 
-from . import __version__, ai_review, auth, backups, db, geo, images, perms, secrets, signing, tunnel
+from . import __version__, ai_review, audit, auth, backups, db, geo, images, perms, secrets, signing, tunnel
 
 STATUSES = ("open", "progress", "review", "done")
 STATUS_NAMES = {"open": "Açık", "progress": "Devam ediyor", "review": "Onay bekliyor", "done": "Tamamlandı"}
@@ -67,6 +67,9 @@ PALETTES = load_palettes()
 PALETTE_IDS = frozenset(p["id"] for p in PALETTES)
 SKILL_ICONS = tuple(i for p in PALETTES for i in p["icons"])
 BG_SETTINGS = ("bg_enabled", "bg_choice", "bg_upload")
+BG_NAMES = {"bg_enabled": "Meslek arka planları", "bg_choice": "Kişiler arka planı değiştirebilir",
+            "bg_upload": "Kendi fotoğrafını arka plan yapma"}
+RIGHT_NAMES = {"due": "Son tarih", "priority": "Öncelik", "review": "Onay ve kapatma", "delete": "İş silme"}
 HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
@@ -128,6 +131,28 @@ def user_name(con, uid: str | None) -> str:
         return "Atanmamış"
     r = con.execute("SELECT name FROM users WHERE id = ?", (uid,)).fetchone()
     return r["name"] if r else "?"
+
+
+def user_label(u) -> str:
+    """İşlem geçmişi için kişi adı; kişi sonradan değişse de kayıt okunur kalsın diye o anki ad yazılır."""
+    try:
+        return f"{u['name']} ({u['username']})"
+    except (IndexError, KeyError):
+        return u["name"]
+
+
+def lead_name(con, uid) -> str:
+    return user_name(con, uid) if uid else "Yok"
+
+
+def skill_names(con, uid) -> list[str]:
+    return [r[0] for r in con.execute(
+        "SELECT s.name FROM user_skills us JOIN skills s ON s.id = us.skill_id WHERE us.user_id = ? ORDER BY s.sort, s.name",
+        (uid,))]
+
+
+def task_label(t) -> str:
+    return f"{wo(t['no'])} · {t['title']}"
 
 
 def run_automation(con, task_id: str) -> dict:
@@ -218,6 +243,7 @@ def first_setup(req):
         con.execute("INSERT INTO users(id, username, name, short, role, pw_hash, created_at) VALUES (?,?,?,?,?,?,?)",
                     (uid, username, name, auth.initials(name), "owner", auth.hash_password(password), db.now()))
         con.execute("DELETE FROM settings WHERE key IN ('setup_code', 'setup_fails')")
+        audit.record(con, uid, "setup", f"user:{uid}", f"{name} ({username})", [("Rol", None, perms.ROLE_NAMES["owner"])])
     try:
         os.remove(setup_code_file(req.cfg))
     except OSError:
@@ -252,10 +278,17 @@ def login(req):
     if not row or not auth.verify_password(password, row["pw_hash"]):
         with _FAIL_LOCK:
             _FAILS.setdefault(key, []).append(now)
+            locked = len(_FAILS[key]) >= MAX_FAILS
+        if locked or audit.allow_noise():
+            with db.tx(req.con):
+                audit.record(req.con, None, "login_locked" if locked else "login_failed",
+                             f"user:{row['id']}" if row else "", key[:32] if row else f"{key[:32]} (kayıtlı değil)")
         raise ApiError(401, "bad_credentials", "Kullanıcı adı veya parola hatalı.")
     with _FAIL_LOCK:
         _FAILS.pop(key, None)
     if not row["active"]:
+        with db.tx(req.con):
+            audit.record(req.con, None, "login_failed", f"user:{row['id']}", user_label(row), reason="Pasif hesap")
         raise ApiError(403, "account_disabled", "Bu hesap pasif. Yöneticine başvur.")
     token = auth.create_session(req.con, row["id"])
     req.set_cookie = token
@@ -289,6 +322,8 @@ def revoke_session(req):
             if not token:
                 raise ApiError(404, "missing", "Oturum bulunamadı.")
             req.con.execute("DELETE FROM sessions WHERE user_id=? AND token=?", (uid, token))
+        audit.record(req.con, uid, "sessions_revoked", f"user:{uid}", user_label(req.user),
+                     [("Oturum", None, "Diğer tüm oturumlar" if target == "others" else "Bir oturum")])
     return {"ok": True}
 
 
@@ -311,6 +346,8 @@ def change_password(req):
     with db.tx(req.con):
         req.con.execute("UPDATE users SET pw_hash = ? WHERE id = ?", (auth.hash_password(new), req.user["id"]))
         req.con.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (req.user["id"], req.token))
+        audit.record(req.con, req.user["id"], "password_changed", f"user:{req.user['id']}", user_label(req.user),
+                     [("Parola", audit.SECRET, audit.SECRET), ("Diğer oturumlar", None, "Kapatıldı")])
     return {"ok": True}
 
 
@@ -458,7 +495,8 @@ def bootstrap(req):
         (user["id"],))]
     me = {**user, "skills": my_skills, "perms": {"admin": perms.is_admin(user), "owner": perms.is_owner(user), "lead": user["role"] == "lead",
                             "customers": perms.can_manage_customers(user), "roles": list(perms.creatable_roles(user)),
-                            "trash": perms.is_admin(user) and perms.can_use_trash(con, user)}}
+                            "trash": perms.is_admin(user) and perms.can_use_trash(con, user),
+                            "audit": perms.is_owner(user)}}
     return {"me": me, "users": users, "projects": projects, "skills": skills, "tasks": list(tasks.values()), "photos": photos,
             "settings": {"task_rights": perms.task_matrix(con), "auto_rule": db.setting(con, "auto_rule", "1") == "1",
                          "ai_enabled": db.setting(con, "ai_enabled", "0") == "1", "trash_days": trash_days(con),
@@ -553,6 +591,9 @@ def create_user(req):
                          text_field(body, "phone", False, 40)))
             if body.get("skills"):
                 _set_skills(con, uid, body["skills"])
+            audit.record(con, req.user["id"], "user_created", f"user:{uid}", f"{name} ({username})",
+                         [("Rol", None, perms.ROLE_NAMES[role]), ("Ekip lideri", None, lead_name(con, lead)),
+                          ("Yetenekler", None, skill_names(con, uid))])
     except sqlite3.IntegrityError:
         raise ApiError(409, "username_taken", "Bu kullanıcı adı kullanılıyor.")
     req.publish({"type": "users"})
@@ -597,11 +638,26 @@ def update_user(req):
                 con.execute("DELETE FROM sessions WHERE user_id = ?", (target["id"],))
         if body.get("revoke_sessions"):
             con.execute("DELETE FROM sessions WHERE user_id = ?", (target["id"],))
+        old_skills = skill_names(con, target["id"])
         if "skills" in body:
             _set_skills(con, target["id"], body["skills"])
         if sets:
             cols = ", ".join(f"{k} = ?" for k in sets)
             con.execute(f"UPDATE users SET {cols} WHERE id = ?", (*sets.values(), target["id"]))
+        diff = [(name, target[k], sets[k]) for k, name in (("name", "Ad"), ("phone", "Telefon"))
+                if k in sets and sets[k] != target[k]]
+        if sets.get("role", target["role"]) != target["role"]:
+            diff.append(("Rol", perms.ROLE_NAMES[target["role"]], perms.ROLE_NAMES[sets["role"]]))
+        if "lead_id" in sets and sets["lead_id"] != target["lead_id"]:
+            diff.append(("Ekip lideri", lead_name(con, target["lead_id"]), lead_name(con, sets["lead_id"])))
+        if "active" in sets and sets["active"] != target["active"]:
+            diff.append(("Durum", "Etkin" if target["active"] else "Pasif", "Etkin" if sets["active"] else "Pasif"))
+        if skill_names(con, target["id"]) != old_skills:
+            diff.append(("Yetenekler", old_skills, skill_names(con, target["id"])))
+        if body.get("revoke_sessions"):
+            diff.append(("Oturumlar", None, "Kapatıldı"))
+        if diff:
+            audit.record(con, actor["id"], "user_updated", f"user:{target['id']}", user_label(target), diff)
     req.publish({"type": "users"})
     return {"ok": True}
 
@@ -724,6 +780,7 @@ def create_skill(req):
             sort = req.con.execute("SELECT COALESCE(MAX(sort), 0) + 1 FROM skills").fetchone()[0]
             req.con.execute("INSERT INTO skills(id, name, icon, color, sort) VALUES (?,?,?,?,?)",
                             (sid, v["name"], v["icon"], v["color"], sort))
+            audit.record(req.con, req.user["id"], "skill_created", f"skill:{sid}", v["name"])
     except sqlite3.IntegrityError:
         raise ApiError(409, "skill_exists", "Bu adda bir yetenek var.")
     req.publish({"type": "skills"})
@@ -736,13 +793,18 @@ def update_skill(req):
     v = _skill_body(req.json(), partial=True)
     try:
         with db.tx(req.con):
-            if not req.con.execute("SELECT 1 FROM skills WHERE id = ?", (req.match["sid"],)).fetchone():
+            old = req.con.execute("SELECT * FROM skills WHERE id = ?", (req.match["sid"],)).fetchone()
+            if not old:
                 raise ApiError(404, "not_found", "Yetenek bulunamadı.")
             if "name" in v:
                 _skill_name_free(req.con, v["name"], req.match["sid"])
             if v:
                 cols = ", ".join(f"{k} = ?" for k in v)
                 req.con.execute(f"UPDATE skills SET {cols} WHERE id = ?", (*v.values(), req.match["sid"]))
+            diff = [(name, old[k], v[k]) for k, name in (("name", "Ad"), ("icon", "Simge"), ("color", "Renk"))
+                    if k in v and v[k] != old[k]]
+            if diff:
+                audit.record(req.con, req.user["id"], "skill_updated", f"skill:{old['id']}", old["name"], diff)
     except sqlite3.IntegrityError:
         raise ApiError(409, "skill_exists", "Bu adda bir yetenek var.")
     req.publish({"type": "skills"})
@@ -753,9 +815,13 @@ def update_skill(req):
 def delete_skill(req):
     need_manager(req)
     with db.tx(req.con):
-        cur = req.con.execute("DELETE FROM skills WHERE id = ?", (req.match["sid"],))
-        if not cur.rowcount:
+        old = req.con.execute("SELECT * FROM skills WHERE id = ?", (req.match["sid"],)).fetchone()
+        if not old:
             raise ApiError(404, "not_found", "Yetenek bulunamadı.")
+        people = req.con.execute("SELECT COUNT(*) FROM user_skills WHERE skill_id = ?", (old["id"],)).fetchone()[0]
+        req.con.execute("DELETE FROM skills WHERE id = ?", (old["id"],))
+        audit.record(req.con, req.user["id"], "skill_deleted", f"skill:{old['id']}", old["name"],
+                     [("Kişilerden kaldırıldı", None, people)])
     req.publish({"type": "skills"})
     return {"ok": True}
 
@@ -782,6 +848,7 @@ def create_project(req):
                         (pid, name, short, text_field(body, "client", False, 120), text_field(body, "contact", False, 120),
                          address, lat, lng, db.now(), addr_src if address else "none", loc_src if lat is not None else "none",
                          text_field(body, "phone", False, 40), text_field(body, "email", False, 120), text_field(body, "notes", False, 1000)))
+        audit.record(req.con, req.user["id"], "customer_created", f"project:{pid}", name)
     req.publish({"type": "projects"})
     return {"id": pid}
 
@@ -831,8 +898,20 @@ def update_project(req):
         if sets:
             cols = ", ".join(f"{k} = ?" for k in sets)
             req.con.execute(f"UPDATE projects SET {cols} WHERE id = ?", (*sets.values(), p["id"]))
+        diff = [(PROJECT_FIELDS[k], p[k], sets[k]) for k in PROJECT_FIELDS if k in sets and sets[k] != p[k]]
+        if "archived" in sets and sets["archived"] != p["archived"]:
+            diff.append(("Arşiv", bool(p["archived"]), bool(sets["archived"])))
+        if "lat" in sets and (sets["lat"], sets["lng"]) != (p["lat"], p["lng"]):
+            coords = lambda a, b: f"{a:.5f}, {b:.5f}" if a is not None else None  # noqa: E731
+            diff.append(("Konum", coords(p["lat"], p["lng"]), coords(sets["lat"], sets["lng"])))
+        if diff:
+            audit.record(req.con, req.user["id"], "customer_updated", f"project:{p['id']}", p["name"], diff)
     req.publish({"type": "projects"})
     return {"ok": True}
+
+
+PROJECT_FIELDS = {"name": "Ad", "short": "Kısa ad", "client": "Firma", "contact": "Yetkili", "phone": "Telefon",
+                  "email": "E-posta", "notes": "Notlar", "address": "Adres"}
 
 
 @route("DELETE", r"/api/projects/(?P<pid>\w+)")
@@ -847,9 +926,11 @@ def delete_project(req):
         if trashed:
             raise ApiError(409, "has_trashed_tasks",
                            f"Bu müşterinin {trashed} işi çöp kutusunda. Önce çöp kutusunu boşalt ya da arşivle.")
-        cur = req.con.execute("DELETE FROM projects WHERE id = ?", (req.match["pid"],))
-        if not cur.rowcount:
+        p = req.con.execute("SELECT name FROM projects WHERE id = ?", (req.match["pid"],)).fetchone()
+        if not p:
             raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+        req.con.execute("DELETE FROM projects WHERE id = ?", (req.match["pid"],))
+        audit.record(req.con, req.user["id"], "customer_deleted", f"project:{req.match['pid']}", p["name"])
     req.publish({"type": "projects"})
     return {"ok": True}
 
@@ -879,6 +960,12 @@ def update_settings(req):
     if any(k in body for k in BG_SETTINGS):
         need_owner(req)  # arka plan kurallarını yalnızca sahip belirler
     with db.tx(req.con):
+        diff = []
+        def flag(key, value, label, default="1"):
+            old = db.setting(req.con, key, default) == "1"
+            db.set_setting(req.con, key, "1" if value else "0")
+            if old != bool(value):
+                diff.append((label, old, bool(value)))
         if "task_right" in body:
             need_owner(req)
             rule = body["task_right"]
@@ -888,17 +975,23 @@ def update_settings(req):
             if (not isinstance(action, str) or role not in perms.TASK_RULES.get(action, ())
                     or type(rule.get("enabled")) is not bool):
                 raise ApiError(400, "bad_rule", "Bu yetki değiştirilemez.")
-            db.set_setting(req.con, f"task_right.{role}.{action}", "1" if rule["enabled"] else "0")
+            flag(f"task_right.{role}.{action}", rule["enabled"],
+                 f"İş yetkisi · {perms.ROLE_NAMES[role]} · {RIGHT_NAMES[action]}")
         if "auto_rule" in body:
-            db.set_setting(req.con, "auto_rule", "1" if body["auto_rule"] else "0")
+            flag("auto_rule", body["auto_rule"], "Otomatik onaya taşı")
         if "trash_days" in body:
             need_owner(req)
             if type(body["trash_days"]) is not int or body["trash_days"] not in TRASH_DAYS:
                 raise ApiError(400, "trash_days", "Saklama süresi 7, 14, 30, 60 ya da 90 gün olabilir.")
+            old = trash_days(req.con)
             db.set_setting(req.con, "trash_days", str(body["trash_days"]))
+            if old != body["trash_days"]:
+                diff.append(("Çöp kutusu saklama süresi", f"{old} gün", f"{body['trash_days']} gün"))
         for k in BG_SETTINGS:
             if k in body:
-                db.set_setting(req.con, k, "1" if body[k] else "0")
+                flag(k, body[k], BG_NAMES[k])
+        if diff:
+            audit.record(req.con, req.user["id"], "settings", "settings", "Sistem ayarları", diff)
     req.publish({"type": "settings"})
     return {"ok": True}
 
@@ -1020,6 +1113,8 @@ def bulk_tasks(req):
                 return str(v)
             log(req.con, t["id"], req.user["id"], f"{label}: {display(t[key])} → {display(val)}")
             touch(req.con, t["id"])
+        audit.record(req.con, req.user["id"], "bulk", "tasks", f"{len(items)} iş",
+                     [(label, None, display(val)), ("İşler", None, [wo(get_task(req, i["id"])["no"]) for i in items])])
     req.publish({"type": "refresh"})
     return {"ok": True}
 
@@ -1226,6 +1321,7 @@ def delete_task(req):
             raise ApiError(403, "forbidden", "İş silme yetkin yok.")
         req.con.execute("UPDATE tasks SET deleted_at = ?, deleted_by = ? WHERE id = ?", (db.now(), req.user["id"], t["id"]))
         log(req.con, t["id"], req.user["id"], "Çöp kutusuna taşıdı")
+        audit.record(req.con, req.user["id"], "task_trashed", f"task:{t['id']}", task_label(t))
         touch(req.con, t["id"])
     req.publish({"type": "task", "id": t["id"]})
     return {"ok": True, "trash_days": trash_days(req.con)}
@@ -1270,8 +1366,9 @@ def purge_trash(cfg, con, now: datetime | None = None) -> int:
         return 0
     removed: list[tuple[str, list[str]]] = []
     with db.tx(con):
-        for (tid,) in con.execute("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?", (cutoff,)).fetchall():
-            removed.append((tid, hard_delete_task(con, tid)))
+        for t in con.execute("SELECT id, no, title FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?", (cutoff,)).fetchall():
+            removed.append((t["id"], hard_delete_task(con, t["id"])))
+            audit.record(con, None, "trash_expired", f"task:{t['id']}", task_label(t))
     for tid, names in removed:
         remove_task_files(cfg, tid, names)
     return len(removed)
@@ -1305,6 +1402,19 @@ def list_trash(req):
     return {"items": items, "days": days, "can_purge": perms.is_owner(req.user)}
 
 
+@route("GET", "/api/audit")
+def audit_log(req):
+    """İşlem geçmişi: yalnızca sahip. ?before=<kimlik> ile sayfalanır, ?group= ile süzülür."""
+    need_owner(req)
+    before, group = req.query.get("before") or "", req.query.get("group") or ""
+    if before and not before.isdigit():
+        raise ApiError(400, "before", "Geçersiz sayfa.")
+    if group and group not in audit.GROUPS:
+        raise ApiError(400, "group", "Geçersiz grup.")
+    items, more = audit.rows(req.con, int(before) if before else None, group or None)
+    return {"items": items, "more": more, "groups": audit.GROUPS, "keep_days": audit.KEEP_DAYS}
+
+
 @route("POST", r"/api/trash/(?P<tid>\w+)/restore")
 def restore_task(req):
     need_trash(req)
@@ -1314,6 +1424,7 @@ def restore_task(req):
             raise ApiError(409, "no_project", "İşin müşterisi bulunamadı.")
         req.con.execute("UPDATE tasks SET deleted_at = NULL, deleted_by = NULL WHERE id = ?", (t["id"],))
         log(req.con, t["id"], req.user["id"], "Çöp kutusundan geri aldı")
+        audit.record(req.con, req.user["id"], "task_restored", f"task:{t['id']}", task_label(t))
         touch(req.con, t["id"])
     req.publish({"type": "task", "id": t["id"]})
     return {"ok": True, "id": t["id"]}
@@ -1326,6 +1437,7 @@ def purge_task(req):
     with db.tx(req.con):
         t = trashed_task(req)
         names = hard_delete_task(req.con, t["id"])
+        audit.record(req.con, req.user["id"], "task_purged", f"task:{t['id']}", task_label(t))
     remove_task_files(req.cfg, t["id"], names)
     req.publish({"type": "trash"})
     return {"ok": True}
@@ -1738,6 +1850,8 @@ def backup(req):
         zpath = os.path.join(tmp, f"fototakip-yedek-{stamp}.zip")
         try:
             backups.create(req.con, req.cfg.data_dir, zpath)
+            with db.tx(req.con):
+                audit.record(req.con, req.user["id"], "backup_downloaded", "backup", os.path.basename(zpath))
         except (ValueError, sqlite3.Error, OSError, zipfile.BadZipFile) as exc:
             raise ApiError(409, "backup_invalid", "Yedek doğrulanamadı. Medya dosyalarını ve boş alanı kontrol edin.") from exc
         return req.file(zpath, "application/zip", download=os.path.basename(zpath), cleanup=tmp)
@@ -1821,35 +1935,54 @@ def update_integrations(req):
     body, con, d = req.json(), req.con, req.cfg.data_dir
     ai = body.get("ai") or {}
     tn = body.get("tunnel") or {}
+    def log_integration(changes):
+        """Gizli değerler dosyaya hemen yazıldığı için kaydı da ayrı ve hemen yazılır."""
+        if changes:
+            with db.tx(con):
+                audit.record(con, req.user["id"], "integrations", "integrations", "Bağlantılar", changes)
+    def secret_change(name, key, value):
+        had = bool(secrets.get(d, key))
+        secrets.put(d, key, value or None)
+        if had or value:
+            return [(name, audit.SECRET if had else None, audit.SECRET if value else "Silindi")]
+        return []
     if "openai_key" in ai:
         k = (ai["openai_key"] or "").strip()
         if k and not re.fullmatch(r"sk-[A-Za-z0-9_\-]{20,}", k):
             raise ApiError(400, "bad_key", "Bu bir OpenAI API anahtarına benzemiyor (sk- ile başlamalı).")
-        secrets.put(d, "openai_api_key", k or None)
+        log_integration(secret_change("OpenAI anahtarı", "openai_api_key", k))
     if "tunnel_token" in tn:
         tok = (tn["tunnel_token"] or "").strip()
         if tok and not re.fullmatch(r"[A-Za-z0-9_\-=.]{40,}", tok):
             raise ApiError(400, "bad_token", "Cloudflare tünel token'ı geçersiz görünüyor. Zero Trust panelindeki 'cloudflared tunnel run --token' satırının sonundaki uzun değeri yapıştır.")
-        secrets.put(d, "tunnel_token", tok or None)
+        log_integration(secret_change("Tünel token'ı", "tunnel_token", tok))
     with db.tx(con):
+        diff = []
+        def put(key, value, label, default=""):
+            old = db.setting(con, key, default)
+            db.set_setting(con, key, value)
+            if old != value:
+                diff.append((label, old == "1" if value in ("0", "1") else old, value == "1" if value in ("0", "1") else value))
         if "enabled" in ai:
-            db.set_setting(con, "ai_enabled", "1" if ai["enabled"] else "0")
+            put("ai_enabled", "1" if ai["enabled"] else "0", "Yapay zekâ gözlemi", "0")
         if "model" in ai:
             m = (ai["model"] or "").strip()
             if not re.fullmatch(r"[A-Za-z0-9._:\-]{2,64}", m):
                 raise ApiError(400, "bad_model", "Model adı geçersiz.")
-            db.set_setting(con, "ai_model", m)
+            put("ai_model", m, "Yapay zekâ modeli")
         if "mode" in tn:
             if tn["mode"] not in ("off", "quick", "signature", "named"):
                 raise ApiError(400, "bad_mode", "Tünel türü off, quick, signature veya named olmalı.")
-            db.set_setting(con, "tunnel_mode", tn["mode"])
+            put("tunnel_mode", tn["mode"], "Tünel türü", "off")
         if "hostname" in tn:
             h = (tn["hostname"] or "").strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
             if h and not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", h):
                 raise ApiError(400, "bad_hostname", "Alan adı geçersiz (ör. is.alanadin.com).")
-            db.set_setting(con, "tunnel_hostname", h)
+            put("tunnel_hostname", h, "Tünel alan adı")
         if "autostart" in tn:
-            db.set_setting(con, "tunnel_autostart", "1" if tn["autostart"] else "0")
+            put("tunnel_autostart", "1" if tn["autostart"] else "0", "Tüneli açılışta başlat", "0")
+        if diff:
+            audit.record(con, req.user["id"], "integrations", "integrations", "Bağlantılar", diff)
     if body.get("dns"):
         try:
             tunnel.write_dns(body["dns"])
@@ -1857,6 +1990,7 @@ def update_integrations(req):
             raise ApiError(400, "dns", str(e))
         except OSError as e:
             raise ApiError(500, "dns_write", f"DNS dosyası yazılamadı: {e.strerror}")
+        log_integration([("DNS sunucuları", None, "Güncellendi")])
     req.publish({"type": "settings"})
     return integrations_state(req)
 
@@ -1876,6 +2010,9 @@ def start_tunnel(con, cfg, tun) -> dict:
 def tunnel_start(req):
     need_owner(req)
     start_tunnel(req.con, req.cfg, req.tunnel)
+    with db.tx(req.con):
+        audit.record(req.con, req.user["id"], "tunnel_started", "tunnel", "Tünel",
+                     [("Tür", None, db.setting(req.con, "tunnel_mode", "off"))])
     return integrations_state(req)
 
 
@@ -1883,6 +2020,8 @@ def tunnel_start(req):
 def tunnel_stop(req):
     need_owner(req)
     req.tunnel.stop()
+    with db.tx(req.con):
+        audit.record(req.con, req.user["id"], "tunnel_stopped", "tunnel", "Tünel")
     return integrations_state(req)
 
 
@@ -1901,4 +2040,6 @@ def reset_user_password(req):
         req.con.execute("UPDATE users SET pw_hash = ? WHERE id = ?", (auth.hash_password(new), req.match["uid"]))
         # o kişinin diğer oturumları kapanır; kendi parolasını değiştiren yönetici açık kalır
         req.con.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (req.match["uid"], req.token or ""))
+        audit.record(req.con, req.user["id"], "password_reset", f"user:{target['id']}", user_label(target),
+                     [("Parola", audit.SECRET, audit.SECRET), ("Oturumlar", None, "Kapatıldı")])
     return {"ok": True}

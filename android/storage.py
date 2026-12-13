@@ -170,6 +170,9 @@ def import_zip(req):
             tmp = ROOT / "restore.tmp"
             tmp.write_text(stage.name)
             tmp.replace(PENDING)
+            if req.user:  # ilk kurulumdan önceki aktarımda kayıt yeni veriyle birlikte gelir
+                with api.db.tx(req.con):
+                    api.audit.record(req.con, req.user["id"], "restore_planned", "backup", "Dışarıdan alınan yedek")
         except api.ApiError:
             raise
         except Exception:
@@ -334,4 +337,15 @@ def manage(req):
                 PENDING.unlink(missing_ok=True)
             else:
                 raise api.ApiError(400, "invalid", "Geçersiz yedek işlemi.")
+    with api.db.tx(req.con):
+        if action == "restore":
+            api.audit.record(req.con, req.user["id"], "restore_planned", "backup", "Telefondaki yedek",
+                             [("Kopya", None, body.get("copy", ARCHIVE.name))])
+        else:
+            api.audit.record(req.con, req.user["id"], "device_backup", "backup", "Telefonda günlük yedek",
+                             [("İşlem", None, BACKUP_ACTIONS[action])])
     return state()
+
+
+BACKUP_ACTIONS = {"save": "Şimdi yedekle", "enable": "Günlük yedek açıldı", "disable": "Günlük yedek kapatıldı",
+                  "cancel": "Geri yükleme iptal edildi"}

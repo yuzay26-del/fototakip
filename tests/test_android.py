@@ -135,6 +135,10 @@ class Android(unittest.TestCase):
         with closing(db.connect(self.cfg.db_path)) as con:
             db.set_setting(con, "test_marker", "current")
         self.assertEqual(self.call(endpoint, {"action":"restore","copy":copies[-1]["id"]})[0], 200)
+        with closing(db.connect(self.cfg.db_path)) as con:  # 1.4.0: işlem geçmişi
+            action, detail = con.execute("SELECT action, detail FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual(action, "restore_planned")
+        self.assertIn(copies[-1]["id"], detail)
         storage.restore()
         self.assertEqual(storage.ERROR, "")
         with closing(db.connect(str(storage.active()/"fototakip.db"))) as con:
@@ -142,6 +146,16 @@ class Android(unittest.TestCase):
         stage = storage.prepare(self.root/"recovery.zip")
         with closing(db.connect(str(stage/"fototakip.db"))) as con:
             self.assertEqual(db.setting(con, "test_marker", ""), "current")
+
+    def test_device_backup_actions_are_logged(self):
+        self.login()
+        endpoint = "/api/admin/device-backup"
+        for action in ("enable", "disable", "nope"):
+            self.call(endpoint, {"action": action})
+        with closing(db.connect(self.cfg.db_path)) as con:
+            rows = [json.loads(r[0])[0]["n"] for r in con.execute(
+                "SELECT detail FROM audit WHERE action = 'device_backup' ORDER BY id")]
+        self.assertEqual(rows, ["Günlük yedek açıldı", "Günlük yedek kapatıldı"], "Geçersiz işlem kaydedilmez")
 
     def test_vault_failure_never_falls_back_to_plaintext(self):
         self.login()

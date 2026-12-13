@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "docs" / "proje-haritasi.html"
 SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "fototakip/geo.py",
-           "fototakip/images.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
+           "fototakip/images.py", "fototakip/audit.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
            "scripts/install.sh", "scripts/install-termux.sh", "scripts/github-upload.sh", "scripts/backup.sh", "scripts/sifirla.sh",
            ".github/workflows/ci.yml", "tests/test_api.py", "tools/proje-haritasi/uret.py", "tools/proje-haritasi/sablon.html"]
 
@@ -165,6 +165,7 @@ def build(R, raw):
      'mod.ai': ('ai_review.py', 'OpenAI ile fotoğraf gözlemi; model çıktısını dar bir şemaya indirir, EXIF siler.', 'fototakip/ai_review.py'),
      'mod.tunnel': ('tunnel.py', 'Ücretsiz Cloudflare tüneli (hızlı / adlandırılmış) ve Termux DNS ayarı.', 'fototakip/tunnel.py'),
      'mod.perms': ('perms.py', 'Rol hiyerarşisi (sahip › yönetici › ekip lideri › teknisyen) ve izolasyon: kim hangi işi, müşteriyi, kişiyi görür; canlı olay süzgeci.', 'fototakip/perms.py'),
+     'mod.audit': ('audit.py', 'İşlem geçmişi: yönetim ve güvenlik işlemlerinde kim, ne zaman, önceki → yeni değer. Gizli değer yazmaz; yalnızca sahip görür.', 'fototakip/audit.py'),
      'mod.secrets': ('secrets.py', 'OpenAI anahtarı ve tünel token\'ı: 0600 izinli ayrı dosya, istemciye gitmez.', 'fototakip/secrets.py'),
     }
     for k, (lab, d, f) in MOD.items(): N(k, 3, 'module', lab, d, f, 1, loc=loc(f))
@@ -198,7 +199,7 @@ def build(R, raw):
            'duplicateJob': 'ui.sheet', 'bulk': 'ui.board',
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
            'item': 'ui.board', 'taskRight': 'ui.admin',
-           'loadTrash': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
+           'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
            'unlink': 'ui.sheet', 'comment': 'ui.sheet', 'ckAdd': 'ui.sheet', 'ckDel': 'ui.sheet', 'proof': 'ui.sheet', 'approve': 'ui.sheet',
@@ -243,6 +244,7 @@ def build(R, raw):
         if 'req.geo.reverse' in m: E(i, 'mod.geo', 'use', 'adres bul')
         if any(x.startswith('ai_review.') for x in m): E(i, 'mod.ai', 'use', 'gözlem iste')
         if any(x.startswith('secrets.') for x in m): E(i, 'mod.secrets', 'use')
+        if any(x.startswith('audit.') for x in m): E(i, 'mod.audit', 'use', 'işlem kaydı')
         if any(x.startswith('perms.') for x in m): E(i, 'mod.perms', 'use', 'yetki')
         if any(x.startswith(('tunnel.', 'req.tunnel.')) for x in m): E(i, 'mod.tunnel', 'use')
         if 'geo.distance_m' in m: E(i, 'mod.geo', 'use', 'uzaklık uyarısı')

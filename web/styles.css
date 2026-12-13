@@ -433,6 +433,12 @@ textarea.input { min-height: 90px; resize: vertical; }
   .trash-row { grid-template-columns: 40px minmax(0, 1fr); }
   .trash-acts { grid-column: 2; }
 }
+.audit-row { align-items: start; padding: 10px 0; }
+.audit-row > span { min-width: 0; overflow-wrap: anywhere; }
+.audit-changes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
+.audit-changes li > span { color: var(--muted); }
+.audit-changes li > span::after { content: ":"; }
+.audit-changes s { color: var(--muted); }
 .toast.has-act { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
 .toast-act { pointer-events: auto; background: none; border: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; padding: 6px 4px; min-height: 36px; cursor: pointer; }
 .loading { padding: 48px 16px; text-align: center; color: var(--muted); }

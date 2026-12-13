@@ -4,7 +4,9 @@ Açık işler ve bekleyen kararlar listesi. Bağlayıcı bir çalışma kuralı 
 
 **Etiketler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** sahibin kararı gerekir
 
-Son denetim: **1.3.0**. Android sürüm kodu 8. Şema 7 olarak kaldı. Eksik medya, geçmişten seçim, kurtarma kopyası, şifreleme ve hata durumları için testler eklendi. Gerçek Android cihazda Keystore ile günlük yedeğin oluşturulması ve yeniden başlatmadan sonra açılması doğrulanmalı.
+Son denetim: **1.4.0**. 97 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Şema 8 (işlem geçmişi tablosu); 1.3.0 verisi ve yedekleri açılışta kendiliğinden göç eder. Android sürüm kodu 9.
+
+Önceki denetim: **1.3.0**. Android sürüm kodu 8. Şema 7 olarak kaldı. Eksik medya, geçmişten seçim, kurtarma kopyası, şifreleme ve hata durumları için testler eklendi. Gerçek Android cihazda Keystore ile günlük yedeğin oluşturulması ve yeniden başlatmadan sonra açılması doğrulanmalı.
 
 Önceki denetim: **1.2.0**. 80 Python testi geçiyor (Linux, Python 3.14). 1.2.0 çöp kutusunu (yol haritası 49) ve FT-006 testlerini getirdi. Şema sürümü 7: 1.1.0 yedekleri ve telefondaki veriler açılışta kendiliğinden göç eder.
 
@@ -25,6 +27,11 @@ Son denetim: **1.3.0**. Android sürüm kodu 8. Şema 7 olarak kaldı. Eksik med
 **Durum:** Kapanmaya hazır
 `android/build.sh` depodan APK üretiyor (burada denendi). CI'da `android` işi var: `BackupCipherTest` çalışıyor, APK test anahtarıyla derleniyor ve 7 gün saklanan bir çıktı olarak yükleniyor. JavaScript denetimi artık `web/` altındaki bütün `.js` dosyalarını kapsıyor (`imza.js` daha önce denetlenmiyordu).
 **Kalan kabul kriteri:** `main` üzerindeki CI çalışmasının yeşil olması (dalda yeşildi).
+
+### FT-015 · G · İşlem geçmişi: telefonda kanıt
+**Durum:** Telefon testi bekliyor
+1.4.0 sunucu ve arayüz testleriyle geldi.
+**Kabul:** Telefonda sahip hesabıyla Yönetim → Sistem → İşlem geçmişi açıldı; bir kişinin rolü değiştirildi, yanlış parolayla giriş denendi ve ikisi de listede kişi, saat ve önceki → yeni değerle göründü. 390 px genişlikte taşma yok.
 
 ### FT-014 · S · Çöp kutusu: telefonda kanıt
 **Durum:** Telefon testi bekliyor

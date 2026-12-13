@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE users (
@@ -242,6 +242,21 @@ MIGRATIONS = {
     ALTER TABLE tasks ADD COLUMN deleted_by TEXT;
     CREATE INDEX tasks_deleted ON tasks(deleted_at);
     INSERT OR IGNORE INTO settings(key, value) VALUES ('trash_days', '30')
+    """,
+    # 8: işlem geçmişi (fototakip/audit.py). actor_id yabancı anahtar değil: kayıt kişiden bağımsız kalır.
+    8: """
+    CREATE TABLE audit (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        at        TEXT NOT NULL,
+        actor_id  TEXT,
+        action    TEXT NOT NULL,
+        target    TEXT NOT NULL DEFAULT '',
+        label     TEXT NOT NULL DEFAULT '',
+        detail    TEXT NOT NULL DEFAULT '[]',
+        reason    TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX audit_at ON audit(at);
+    CREATE INDEX audit_action ON audit(action)
     """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.

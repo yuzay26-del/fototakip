@@ -379,6 +379,7 @@ class FotoTakipServer(ThreadingHTTPServer):
                         self.bus.publish({"type": "refresh"})
                     if api.purge_trash(self.cfg, con):
                         self.bus.publish({"type": "trash"})
+                    api.audit.purge(con)
                 finally:
                     con.close()
             except Exception:

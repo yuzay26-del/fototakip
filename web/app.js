@@ -261,7 +261,7 @@ async function reload() {
   const epoch = authEpoch;
   const d = await api('GET', '/api/bootstrap');
   if (epoch !== authEpoch) return;
-  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.trash = null; }
+  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.trash = null; S.audit = null; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
     tasks: d.tasks, photos: d.photos, settings: d.settings, loaded: true });
   syncMail();
@@ -271,7 +271,7 @@ async function reload() {
   if (!S.repProj || !proj(S.repProj)) S.repProj = S.projects[0]?.id ?? null;
   if (S.open && !task(S.open)) S.open = null;
   render();
-  if (S.view === 'admin' && S.admTab === 'system' && S.trash) loadTrash();
+  if (S.view === 'admin' && S.admTab === 'system') { if (S.trash) loadTrash(); if (S.audit) loadAudit(); }
 }
 let reloadTimer = null;
 const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => reload().catch(() => {}), 350); };
@@ -1296,6 +1296,7 @@ function admSystem() {
     ${can('owner') ? `<a class="mi" href="/api/backup">${ic('download')}<span><b>Yedek indir</b><small>Veritabanı ve fotoğraflar</small></span>${ic('chevron', 's')}</a>` : ''}
   </section>
   ${S.me.perms.trash ? viewTrash() : ''}
+  ${S.me.perms.audit ? viewAudit() : ''}
   ${can('owner') ? taskPermissions() : ''}
   ${can('owner') ? bgRules() : ''}
   ${can('owner') ? viewIntegrations() : ''}`;
@@ -1323,6 +1324,42 @@ function viewTrash() {
       <small>Silen ${esc(t.deleted_by)} · ${dateTime(t.deleted_at)} · Kalıcı silinme ${day(t.purge_on)}</small></span>
       <span class="trash-acts"><button class="btn" data-act="trashRestore" data-id="${t.id}">Geri al</button>${T.can_purge ? `<button class="btn bad icon" data-act="trashPurge" data-id="${t.id}" data-label="${esc(t.no_label)}" aria-label="Kalıcı sil" title="Kalıcı sil">${ic('trash', 's')}</button>` : ''}</span></div>`).join('')
       : empty('trash', 'Çöp kutusu boş')}
+  </section>`;
+}
+
+/* ---------- işlem geçmişi (yol haritası 56) ---------- */
+let auditSeq = 0;
+const AUDIT_IC = {security: 'shield', users: 'users', settings: 'gear', customers: 'flag', tasks: 'board', data: 'download'};
+async function loadAudit(more = false) {
+  if (!S.me?.perms.audit) return;
+  const seq = ++auditSeq, cur = S.audit || {items: [], group: ''};
+  const qs = new URLSearchParams();
+  if (cur.group) qs.set('group', cur.group);
+  if (more && cur.items.length) qs.set('before', cur.items[cur.items.length - 1].id);
+  try {
+    const d = await api('GET', '/api/audit?' + qs);
+    if (seq !== auditSeq) return;
+    S.audit = {...d, group: cur.group, items: more ? [...cur.items, ...d.items] : d.items};
+    renderAudit();
+  } catch (e) { if (seq === auditSeq) fail(e); }
+}
+function renderAudit() { const box = $('#audit'); if (box) box.outerHTML = viewAudit(); }
+function viewAudit() {
+  const A = S.audit;
+  const head = `<div class="sec-h"><h4>${ic('clock', 's')}İşlem geçmişi</h4></div>`;
+  if (!A) return `<section class="panel menu" id="audit">${head}<span class="muted">Yükleniyor…</span></section>`;
+  const groups = Object.entries(A.groups || {});
+  return `<section class="panel menu" id="audit">${head}
+    <small class="muted">Kişi, yetki, ayar, bağlantı, yedek ve silme işlemleri ile hatalı girişler. Parola ve anahtarların kendisi yazılmaz. ${A.keep_days} günden eski kayıtlar silinir.</small>
+    <label class="set-row">Göster<select class="select" data-change="auditGroup" aria-label="İşlem türü">
+      <option value="">Tümü</option>${groups.map(([k, n]) => `<option value="${k}" ${A.group === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+    ${A.items.length ? A.items.map(a => `<div class="mi audit-row">${ic(AUDIT_IC[a.group] || 'clock')}<span>
+      <b>${esc(a.name)}${a.label ? ` · ${esc(a.label)}` : ''}</b>
+      <small>${esc(a.actor)} · ${dateTime(a.at)}</small>
+      ${a.changes.length ? `<ul class="audit-changes">${a.changes.map(c => `<li><span>${esc(c.f)}</span> ${c.o === '—' ? '' : `<s>${esc(c.o)}</s> → `}<b>${esc(c.n)}</b></li>`).join('')}</ul>` : ''}
+      ${a.reason ? `<small>${esc(a.reason)}</small>` : ''}</span></div>`).join('')
+      : empty('clock', 'Kayıt yok')}
+    ${A.more ? '<button class="btn" data-act="auditMore">Daha eski kayıtlar</button>' : ''}
   </section>`;
 }
 
@@ -1999,8 +2036,8 @@ const acts = {
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },
-  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin' && S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); } },
-  admTab: a => { S.admTab = a.dataset.tab; render(); if (S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); } },
+  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin' && S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); loadAudit(); } },
+  admTab: a => { S.admTab = a.dataset.tab; render(); if (S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); loadAudit(); } },
   admArch: () => { S.admArch = !S.admArch; render(); },
   admNew: a => { S.modal = { kind: a.dataset.kind }; renderModal(); },
   admEdit: a => { S.modal = { kind: a.dataset.kind, id: a.dataset.id }; renderModal(); },
@@ -2074,6 +2111,7 @@ const acts = {
     }, 'image/png');
   },
   delTask: () => { const t = task(S.open); if (confirm(`${t.no_label} çöp kutusuna taşınsın mı? ${S.settings.trash_days || 30} gün içinde geri alınabilir.`)) { S.open = null; run(() => api('DELETE', `/api/tasks/${t.id}`), `${esc(t.no_label)} çöp kutusuna taşındı<button class="toast-act" data-act="trashRestore" data-id="${t.id}">Geri al</button>`); } },
+  auditMore: a => { a.disabled = true; loadAudit(true); },
   trashRestore: async a => { a.disabled = true; const r = await run(() => api('POST', `/api/trash/${a.dataset.id}/restore`), 'İş geri alındı'); if (!r) a.disabled = false; },
   trashPurge: a => { if (!confirm(`${a.dataset.label} kalıcı olarak silinsin mi? Fotoğrafları ve imzası da silinir. Bu işlem geri alınamaz.`)) return; run(() => api('DELETE', `/api/trash/${a.dataset.id}`), 'İş kalıcı olarak silindi'); },
   newTask: async () => {
@@ -2243,6 +2281,7 @@ const changes = {
     const updated = document.querySelector(`[data-role="${role}"][data-rule="${action}"]`);
     if (updated) updated.closest('details').open = true;
   },
+  auditGroup: el => { S.audit = {...S.audit, group: el.value, items: []}; loadAudit(); },
   trashDays: el => { run(() => api('PATCH', '/api/settings', { trash_days: Number(el.value) }), 'Saklama süresi kaydedildi'); },
   autoRule: el => run(() => api('PATCH', '/api/settings', { auto_rule: el.checked }), el.checked ? 'Otomasyon açık' : 'Otomasyon kapalı'),
   repProj: el => { S.repProj = el.value; render(); },

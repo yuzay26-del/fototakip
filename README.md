@@ -2,7 +2,9 @@
 
 Saha teknisyenleri için fotoğraf tabanlı iş takibi. Her iş bir fotoğrafla açılır ("önce") ve bir fotoğrafla kapanır ("sonra"). Yönetici iki fotoğrafı karşılaştırır, onaylar ya da gerekçe yazarak geri gönderir.
 
-**Durum: v1.3.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+**Durum: v1.4.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+
+1.4.0 ile Yönetim → Sistem → **İşlem geçmişi** bölümü geldi (yalnızca sahip görür). Kişi ekleme ve düzenleme, rol ve ekip değişikliği, pasifleştirme, parola sıfırlama, iş yetkileri, ayarlar, tünel ve yapay zekâ bağlantıları, müşteri ve yetenek değişiklikleri, çöp kutusu, toplu işlemler, yedek indirme ve geri yükleme ile hatalı girişler; kimin yaptığı, zamanı ve önceki → yeni değerle kaydedilir. Parola, API anahtarı ve tünel token'ının kendisi asla yazılmaz. Kayıtlar 365 gün tutulur.
 
 1.3.0 ile eksik veya boş fotoğraf ve imzalar yedeklemeyi durdurur. Önceki sağlam günlük yedek korunur. Android’de son yedi yedekleme gününden seçim yapabilir ve geri yükleme öncesi kurtarma kopyasına dönebilirsiniz. Yeni yerel yedekler cihaz anahtarıyla şifrelenir. Telefon kaybına karşı ayrıca Drive’a yedek alın.
 
