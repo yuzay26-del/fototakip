@@ -4,7 +4,15 @@ FT-NNN · Şerit: A / S / U / G / T / Y
 
 ## Ne değişti
 
--
+- (davranış ve kullanıcının göreceği fark)
+
+## Neden
+
+- (FT-NNN ya da düzeltilen hata)
+
+## Risk
+
+- (veri, yetki, yedek, imza, Android servisi etkileniyor mu; nasıl denendi)
 
 ## Kanıt
 
@@ -20,9 +28,9 @@ node --check web/app.js
 - Düzeltmeden önce kırmızı, sonra yeşil olan test:
 - Telefonda: denenmedi / denendi (cihaz, Android sürümü)
 
-## Şerit dışı ihtiyaç
+## İş şeridi dışında değişen dosyalar
 
-Yok / (başka şeride ait ve yapılmadan bırakılan işler)
+Yok / `dosya`: gerekçe (her dosya için bir satır)
 
 ## Denetim
 

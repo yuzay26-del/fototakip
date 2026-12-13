@@ -3,7 +3,9 @@
 Tek doğru kaynak. Çalışma düzeni: `.claude/skills/fototakip-yonetim/SKILL.md`. Uzun vadeli istekler: `docs/yol-haritasi.md`.
 
 **Durumlar:** `Engelli` (sahibin kararı ya da başka iş bekleniyor) · `Hazır` (dağıtılabilir) · `Sürüyor` · `Denetimde` · `Birleşti` · `Kapandı`
-**Şeritler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** İnsan (Sahip)
+**Şeritler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** İnsan (Sahip). Şeritler işin türüdür, dosya kilidi değildir.
+
+**Sahip kuralı (13 Ara 2026):** Her ajan kodun tamamına müdahale edebilir, açıklama yazmak şartıyla. Açıklama PR'da yazılır; `main`'e doğrudan gönderim yoktur.
 
 Son denetim: **1.1.0** (`0dfa7c1`). 62 Python testi iki modda da geçiyor, `BackupCipherTest` geçiyor, `android/build.sh` temiz bir Linux ortamında, sıfırdan indirilen bağımlılıklarla APK üretiyor.
 
@@ -12,7 +14,7 @@ Son denetim: **1.1.0** (`0dfa7c1`). 62 Python testi iki modda da geçiyor, `Back
 | Kimlik | Karar | Neden önemli | Durum |
 |---|---|---|---|
 | **FT-002** | Telefonlara dağıtılan resmi APK hangi anahtarla imzalanıyor, anahtar ve parola nerede saklanıyor? 0.8.0'ın imzası `CN=FotoTakip Local`, sertifika SHA-256 `794e8cb3…acc03`. | Aynı anahtar olmadan güncelleme telefondakinin üstüne kurulmaz. Uygulamayı silmek gerekir ve telefondaki günlük yedek de silinir. | Engelli · İ |
-| **FT-013** | `main`'e doğrudan gönderim durdurulsun mu? 1.0.0 (1.703 satır) ve 1.1.0 PR'sız, denetimsiz geldi. | Denetim listesi ancak PR üzerinden işler. GitHub'da `main` için "PR zorunlu" kuralı yalnızca Sahip tarafından açılabilir. | Engelli · İ |
+| **FT-013** | `main` için kural setini aç: PR zorunlu (onay sayısı 0), 7 CI kontrolü zorunlu, force push ve silme engelli, bypass listesi boş. Settings → Rules → Rulesets'ten elle; Codespaces jetonu bunu yapamaz (403). | Sahip kuralındaki açıklama şartını zorunlu kılan tek ayar bu. 0.8.0, 1.0.0 (1.703 satır) ve 1.1.0 açıklamasız, PR'sız, testsiz geldi. | Engelli · İ |
 
 ## Açık işler
 
