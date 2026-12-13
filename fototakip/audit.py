@@ -49,6 +49,8 @@ ACTIONS = {
     "task_trashed": ("tasks", "İşi çöp kutusuna taşıdı"),
     "task_restored": ("tasks", "İşi çöpten geri aldı"),
     "task_purged": ("tasks", "İşi kalıcı sildi"),
+    "share_created": ("tasks", "Takip bağlantısı oluşturdu"),
+    "share_revoked": ("tasks", "Takip bağlantısını iptal etti"),
     "trash_expired": ("tasks", "Saklama süresi doldu, iş silindi"),
     "bulk": ("tasks", "Toplu işlem yaptı"),
     "backup_downloaded": ("data", "Yedek indirdi"),

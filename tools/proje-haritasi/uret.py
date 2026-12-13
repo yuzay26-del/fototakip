@@ -21,7 +21,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "docs" / "proje-haritasi.html"
-SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "fototakip/geo.py",
+SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "web/takip.html", "web/takip.js", "fototakip/geo.py",
            "fototakip/images.py", "fototakip/audit.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
            "scripts/install.sh", "scripts/install-termux.sh", "scripts/github-upload.sh", "scripts/backup.sh", "scripts/sifirla.sh",
            ".github/workflows/ci.yml", "tests/test_api.py", "tools/proje-haritasi/uret.py", "tools/proje-haritasi/sablon.html"]
@@ -55,7 +55,7 @@ def extract(R):
                     if not isinstance(base, ast.Name):
                         continue
                     name = '.'.join([base.id, *reversed(parts)])
-                    if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.')): mods.add(name)
+                    if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.', 'audit.')): mods.add(name)
                     if name in ('need_manager', 'need_owner', 'need_customers', 'get_task', 'photo_visible', 'visible_users'): mods.add('perms.' + name)
                     if name in ('req.geo.enqueue', 'req.geo.reverse') or name.startswith('req.tunnel.'): mods.add(name)
                     if name == 'req.publish': mods.add('publish')
@@ -131,7 +131,7 @@ def build(R, raw):
      'ui.login': ('Giriş ekranı', 'Kullanıcı adı ve parola. Hiç hesap yoksa ilk kurulum formu: kurulum kodu + ilk yönetici.', 'showLogin'),
      'ui.shell': ('Uygulama kabuğu', 'Tüm veriyi /api/bootstrap ile yükler, canlı olayları dinler, değişince yeniden yükler.', 'reload'),
      'ui.board': ('Pano · liste · takvim', 'Kanban sürükle-bırak, mobilde kaydırma, arama, havuz ve Üstlen.', 'viewBoard'),
-     'ui.sheet': ('İş ayrıntısı', 'Fotoğraf görüntüleyici, işaretleme, önce/sonra, kontrol listesi, yorum, imza, onay.', 'renderSheet'),
+     'ui.sheet': ('İş ayrıntısı', 'Fotoğraf, işaretleme, önce/sonra, kontrol listesi, yorum, imza, onay ve takip bağlantısı.', 'renderSheet'),
      'ui.camera': ('Kamera', 'Fotoğraftan iş açar; en yakın müşteriyi konumdan seçer.', 'viewCamera'),
      'ui.queue': ('Çevrimdışı kuyruk', 'IndexedDB. Bağlantı yokken fotoğrafları tutar, gelince sırayla yükler.', 'flushQueue'),
      'ui.gallery': ('Galeri', 'Fotoğraflar türe göre süzülür.', 'viewGallery'),
@@ -148,6 +148,7 @@ def build(R, raw):
             if re.search(rf'\bfunction {name}\(|\b{name}:\s', l): return i
     for k, (lab, d, fn) in UI.items():
         N(k, 1, 'ui', lab, d, 'web/sw.js' if k == 'ui.sw' else 'web/app.js', jsline(fn) if k != 'ui.sw' else 1)
+    N('ui.track', 1, 'ui', 'Müşteri takip sayfası', 'Süreli bağlantıyla işin müşteriye açık alanları, izinli fotoğraflar ve teslim özeti.', 'web/takip.html', 1)
 
     # katman 2: API
     def rid(m, p): return 'api.' + m + ' ' + re.sub(r'\(\?P<(\w+)>[^)]*\)', r'{\1}', p)
@@ -179,6 +180,7 @@ def build(R, raw):
     # katman 4: veri
     TDESC = {'users': 'Kişiler ve roller', 'sessions': 'Oturum anahtarları', 'projects': 'Müşteriler / sahalar, konum ve adres kaynağı', 'tasks': 'İşler, durum, sürüm', 'photos': 'Fotoğraf kaydı: konum, doğruluk, adres', 'task_photos': 'İş ↔ fotoğraf, tür', 'annotations': 'Fotoğraf üzerindeki işaretler', 'comments': 'Yorumlar', 'checklist': 'Kontrol maddeleri, kanıt fotoğrafı', 'activity': 'Etkinlik geçmişi', 'signatures': 'Müşteri imzaları', 'settings': 'Otomasyon, sayaç, AI ve tünel ayarları', 'skills': 'Yetenek kataloğu: ad, simge, renk', 'user_skills': 'Kişi ↔ yetenek', 'geocode_cache': 'Adres önbelleği (~11 m hücre)', 'ai_reviews': 'AI gözlemleri (fotoğraf başına önbellek)'}
     dbpy = (R/'fototakip/db.py').read_text(encoding='utf-8').split('\n')
+    TDESC['share_links'] = 'Süreli müşteri bağlantıları: token özeti, iptal ve görüntülenmeler'
     for t in raw['tables']:
         ln = next((i for i, l in enumerate(dbpy, 1) if f'CREATE TABLE {t}' in l), None)
         N('tbl.' + t, 4, 'table', t, TDESC.get(t, ''), 'fototakip/db.py', ln)
@@ -207,6 +209,7 @@ def build(R, raw):
            'item': 'ui.board', 'taskRight': 'ui.admin',
            'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'loadCustomerProfile': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
+           'loadTaskShares': 'ui.sheet', 'createTaskShare': 'ui.sheet', 'revokeTaskShare': 'ui.sheet', 'saveShareNote': 'ui.sheet',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
            'unlink': 'ui.sheet', 'comment': 'ui.sheet', 'ckAdd': 'ui.sheet', 'ckDel': 'ui.sheet', 'proof': 'ui.sheet', 'approve': 'ui.sheet',
            'reject': 'ui.sheet', 'sigSave': 'ui.sheet', 'delTask': 'ui.sheet', 'newTask': 'ui.board', 'pickSaveMove': 'ui.map', 'applySug': 'ui.map',
@@ -232,6 +235,8 @@ def build(R, raw):
     for ui in ('ui.board', 'ui.gallery', 'ui.sheet', 'ui.map', 'ui.report'): E(ui, f_files, 'call', '<img src>')
     for ui in ('ui.sheet', 'ui.report'): E(ui, f_sig, 'call', '<img src>')
     E('ui.admin', route_by[('GET', '/api/backup')], 'call', 'Yedek indir bağlantısı')
+    E('ui.track', route_by[('POST', '/api/takip')], 'call', 'Takip bağlantısı')
+    E('ui.track', route_by[('GET', '/api/takip/foto/{x}')], 'call', 'Kısa ömürlü fotoğraf adresi')
     E('ui.shell', 'api.events', 'call', 'EventSource')
     E('api.events', 'ui.shell', 'event', 'değişiklik → yeniden yükle')
     E('ui.camera', 'ui.queue', 'call', 'çevrimdışıyken')
@@ -246,6 +251,9 @@ def build(R, raw):
         m = set(r['mods'])
         if any(x.startswith('auth.') for x in m): E(i, 'mod.auth', 'use')
         if 'images.store' in m or 'images.sniff' in m: E(i, 'mod.images', 'use')
+        if 'images.public_photo' in m:
+            E(i, 'mod.images', 'use', 'üstveri ayıklama')
+            E(i, 'data.photos', 'read')
         if 'req.geo.enqueue' in m: E(i, 'mod.geo', 'use', 'adres kuyruğuna ekle')
         if 'req.geo.reverse' in m: E(i, 'mod.geo', 'use', 'adres bul')
         if any(x.startswith('ai_review.') for x in m): E(i, 'mod.ai', 'use', 'gözlem iste')

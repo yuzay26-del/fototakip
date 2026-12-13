@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>FotoTakip · İş takibi</title>
+<style>
+:root {
+  color-scheme: light dark; --bg: #eff5f8; --surface: #fff; --ink: #142833;
+  --muted: #425b68; --line: #c5d5de; --accent: #096789;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #10212b; --surface: #192f3b; --ink: #eef6fa; --muted: #b7cbd7; --line: #3e5967; --accent: #8bd8f2; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 620px; margin: min(4vh, 32px) auto; padding: clamp(16px, 4vw, 26px); background: var(--surface); border-radius: 20px; overflow-wrap: anywhere; }
+.brand, .status { color: var(--accent); font-weight: 700; }
+h1 { margin: 8px 0 16px; font-size: clamp(23px, 5vw, 30px); line-height: 1.2; }
+h2 { font-size: 18px; margin-bottom: 8px; }
+p { margin: 8px 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; margin: 0; padding: 14px 0; border-block: 1px solid var(--line); }
+dt { color: var(--muted); font-size: 14px; }
+dd { margin: 3px 0 0; font-weight: 600; }
+#public-note { white-space: pre-wrap; }
+.photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); align-items: start; gap: 10px; }
+.photos img { display: block; width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; }
+.photo-error { color: var(--muted); }
+a { display: inline-flex; align-items: center; min-height: 44px; margin-top: 16px; padding: 6px 12px; color: var(--accent); border: 1px solid var(--line); border-radius: 10px; font-weight: 700; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.print-only { display: none; }
+@media print {
+  :root { color-scheme: light; --bg: white; --surface: white; --ink: black; --muted: #333; --accent: black; --line: #bbb; }
+  body, main { padding: 0; margin: 0; max-width: none; }
+  .no-print { display: none !important; }
+  .print-only { display: block; }
+}
+</style>
+<main>
+  <div class="brand no-print">FotoTakip · İş takibi</div>
+  <p id="message" role="status">İş bilgileri yükleniyor…</p>
+  <noscript>Takip bilgilerini görmek için tarayıcınızda JavaScript’i etkinleştirin.</noscript>
+  <article id="details" hidden>
+    <p id="teslim-belgesi" class="brand print-only" hidden>FotoTakip · İmzalı teslim belgesi</p>
+    <h1 id="title"></h1>
+    <dl class="facts">
+      <div><dt>Müşteri / saha</dt><dd id="customer"></dd></div>
+      <div><dt>Durum</dt><dd id="status" class="status"></dd></div>
+      <div><dt>Planlanan teslim</dt><dd id="due"></dd></div>
+    </dl>
+    <section id="note" hidden>
+      <h2>Müşteriye açık açıklama</h2>
+      <p id="public-note"></p>
+    </section>
+    <section id="gallery" class="no-print" hidden>
+      <h2>Fotoğraflar</h2>
+      <div class="photos"></div>
+      <p class="photo-error" role="status" hidden>Bazı fotoğraflar yüklenemedi. Sayfayı yenileyin.</p>
+    </section>
+    <a id="delivery" class="no-print" hidden>Teslim belgesi (PDF / Yazdır)</a>
+  </article>
+</main>
+<script src="/takip.js"></script>
+</html>

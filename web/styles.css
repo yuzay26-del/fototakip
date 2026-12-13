@@ -780,6 +780,11 @@ a.btn.primary { color: var(--accent-ink); }
 .task-dialog .stack { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .qr-code { width: min(100%, 340px); justify-self: center; }
 .qr-code svg { display: block; width: 100%; height: auto; }
+.share-options.bar { justify-content: flex-start; align-items: end; }
+.share-options .row { min-height: 44px; }
+.share-options input { width: 20px; height: 20px; }
+.share-row { padding: 8px 0; border-top: var(--bw) solid var(--line); }
+.share-row small { display: block; color: var(--muted); }
 
 /* Ekip özeti ve kişisel iş kısayolları */
 .work-panel { background:var(--surface); border:var(--bw) solid var(--line); border-radius:var(--r-lg); padding:6px 10px; }

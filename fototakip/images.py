@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import struct
 from datetime import datetime
 
@@ -172,6 +173,98 @@ def strip_jpeg_metadata(data: bytes) -> bytes:
         i += 2 + seglen
     out += data[i:]
     return bytes(out)
+
+
+# ---------- müşteriye açık fotoğraflar ----------
+
+_JPEG_MARKER = re.compile(rb"\xff+([^\xff\x00])")
+_JPEG_SCAN_END = re.compile(rb"\xff[^\xff\x00\xd0-\xd7]")
+PUBLIC_MIMES = ("image/jpeg", "image/png", "image/webp")
+
+
+def _public_jpeg(data):
+    out = bytearray(data[:2])
+    pos = 2
+    while True:
+        marker = _JPEG_MARKER.match(data, pos)
+        if not marker:
+            raise ValueError
+        code = marker[1][0]
+        if code == 0xD9:
+            return bytes(out) + b"\xff\xd9"
+        start = marker.end()
+        size = struct.unpack_from(">H", data, start)[0]
+        end = start + size
+        if size < 2 or end > len(data):
+            raise ValueError
+        if 0xC0 <= code <= 0xCF or code in (0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF):
+            out += data[pos:end]
+        elif not (0xE0 <= code <= 0xEF or code == 0xFE):
+            raise ValueError
+        if code == 0xDA:
+            following = _JPEG_SCAN_END.search(data, end)
+            if not following:
+                raise ValueError
+            scan_end = following.start()
+            while scan_end > end and data[scan_end - 1] == 0xFF:
+                scan_end -= 1
+            out += data[end:scan_end]
+            end = scan_end
+        pos = end
+
+
+def _public_png(data):
+    out = bytearray(data[:8])
+    pos = 8
+    while pos + 12 <= len(data):
+        size, tag = struct.unpack_from(">I4s", data, pos)
+        end = pos + 12 + size
+        if end > len(data):
+            break
+        if tag in (b"IHDR", b"PLTE", b"tRNS", b"IDAT"):
+            out += data[pos:end]
+        elif tag == b"IEND" and size == 0:
+            return bytes(out) + data[pos:end]
+        pos = end
+    raise ValueError
+
+
+def _webp_pixels(data, container=True):
+    out = bytearray()
+    pos = 0
+    while pos < len(data):
+        tag, size = struct.unpack_from("<4sI", data, pos)
+        start = pos + 8
+        end = start + size + size % 2
+        if end > len(data):
+            raise ValueError
+        if tag in (b"VP8 ", b"VP8L", b"ALPH") or (container and tag == b"ANIM" and size == 6):
+            out += data[pos:start + size] + b"\0" * (size % 2)
+        elif container and tag == b"VP8X" and size == 10:
+            out += data[pos:start] + bytes([data[start] & 0x12]) + b"\0" * 3 + data[start + 4:end]
+        elif container and tag == b"ANMF" and size >= 16:
+            frame = data[start:start + 16] + _webp_pixels(data[start + 16:start + size], container=False)
+            out += struct.pack("<4sI", tag, len(frame)) + frame
+        pos = end
+    return bytes(out)
+
+
+def public_photo(data, mime):
+    """Orijinal dosyayı değiştirmeden yalnızca gerekli görüntü bloklarını döndürür."""
+    try:
+        kind = sniff(data)
+        if mime == "image/jpeg" and kind == "jpeg":
+            return _public_jpeg(data)
+        if mime == "image/png" and kind == "png":
+            return _public_png(data)
+        if mime == "image/webp" and kind == "webp":
+            end = struct.unpack_from("<I", data, 4)[0] + 8
+            if 12 <= end <= len(data):
+                pixels = _webp_pixels(data[12:end])
+                if pixels:
+                    return b"RIFF" + struct.pack("<I", len(pixels) + 4) + b"WEBP" + pixels
+    except (ValueError, struct.error):
+        return None
 
 
 # ---------- kaydetme ----------

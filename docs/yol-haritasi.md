@@ -1,11 +1,16 @@
 # FotoTakip geliştirme yol haritası
 
+## 1.6.0 uygulama durumu
+
+- **32** İş ayrıntısından 1, 7 veya 30 günlük müşteri takip bağlantısı oluşturulur, görüntülenme bilgileri izlenir ve bağlantı iptal edilebilir. Müşteri uygulama kurmadan açıklamayı, durumu, planlanan teslimi, izinli fotoğrafları ve imzalı tamamlanan işin yazdırılabilir teslim özetini açar.
+- **58** Müşteri sayfası yalnızca paylaşılan işi gösterir. Fotoğraf adresleri kısa ömürlüdür, üstveri sunucuda ayıklanır ve teslim özeti yalnızca müşteriye açık alanları kullanır. İmza tüneli üzerinden ekip girişi kapalı kalır.
+
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
 ## 1.5.0 uygulama durumu
 
 - **30** Müşteri profili adres, yetkili, iletişim, konum ve notlarla birlikte iş sayılarını, en yeni 50 işi, en yeni 24 fotoğrafı, aktif ve biten garantileri ve imzalı teslim belgelerini gösteriyor. Profildeki iş kayıtları kullanıcının görünürlük yetkilerine göre süzülüyor.
-- Müşteri başına tek adres ve konum var. Çoklu lokasyon, müşteriye açık süreli takip bağlantısı ve memnuniyet kaydı sonraki maddelerde açık.
+- Müşteri başına tek adres ve konum var. Çoklu lokasyon ve memnuniyet kaydı sonraki maddelerde açık.
 
 ## 1.4.0 uygulama durumu
 
@@ -35,7 +40,7 @@
 - 1–9 için temel akışlar mevcut. Duyurular uygulama içindeki panoda gösterilir. Teslim raporunda tarayıcı veya Android yazdırma ekranından PDF kaydedilebilir. Sayfa sayısı içerik miktarına bağlıdır.
 - 10–23, 34–36 ve 44–50 kapsamında bekleme nedeni, ek kapanış kontrolleri, alt işler, tekrarlı bakım, iş kopyalama, rol ayarları, uygunluk, zamanlanmış duyurular, okundu ve onay takibi, garanti, toplu işlemler, kayıtlı filtreler ve taslak desteği var. Tekrarlanan duyurular, uygulama kapalıyken anlık bildirim ve eksiksiz geri alma hâlâ açık.
 - 39–43 için Android sunucusu, isteğe bağlı açılışta başlatma, yerel ağ, tünel, günlük yerel yedek ve Drive üzerinden ZIP aktarımı mevcut. Şifreli otomatik bulut yedeği, iki yönlü çevrimdışı eşitleme ve uygulama içi güncelleme açık.
-- 24–33, 37–38 ve 51–62 tamamlanmadı. Özellikle süreli müşteri takip sayfası, belge doğrulama, gelişmiş raporlar, yapay zekâ önerileri ve ticari modüller sonraki çalışmalar arasında. Mevcut tek kullanımlık imza bağlantısı yalnızca imza içindir.
+- 1.0.0'da 24–33, 37–38 ve 51–62 açık kaldı. Bunlar arasında belge doğrulama, gelişmiş raporlar, yapay zekâ önerileri ve ticari modüller vardı.
 
 ## Önerilen sürüm sırası
 

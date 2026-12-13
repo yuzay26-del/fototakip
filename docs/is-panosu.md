@@ -4,7 +4,13 @@ Açık işler ve bekleyen kararlar listesi. Bağlayıcı bir çalışma kuralı 
 
 **Etiketler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** sahibin kararı gerekir
 
-Son denetim: **1.5.0**. 106 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Müşteri profili (`GET /api/projects/{pid}/profile`) Codex ajanıyla yazıldı, Claude denetledi. Şema 8, Android sürüm kodu 10.
+Son denetim: **1.6.0**. 117 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Müşteri takip bağlantısı (`web/takip.html`, `POST /api/takip`) Codex ajanıyla yazıldı, Claude denetledi. Şema 9 (`share_links`, `tasks.public_note`), Android sürüm kodu 11.
+
+### FT-016 · G · Takip bağlantısı: gerçek tünelde kanıt
+**Durum:** Telefon testi bekliyor
+**Kabul:** Telefonda tünel (hızlı ya da imza) açıkken bir iş için 7 günlük, fotoğraflı takip bağlantısı oluşturuldu; başka bir telefonda mobil veriyle açıldı; durum, açıklama ve fotoğraflar göründü, personel adı ve not görünmedi; iptalden sonra bağlantı "artık kullanılamıyor" dedi.
+
+Önceki denetim: **1.5.0**. 106 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Müşteri profili (`GET /api/projects/{pid}/profile`) Codex ajanıyla yazıldı, Claude denetledi. Şema 8, Android sürüm kodu 10.
 
 Önceki denetim: **1.4.0**. 97 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Şema 8 (işlem geçmişi tablosu); 1.3.0 verisi ve yedekleri açılışta kendiliğinden göç eder. Android sürüm kodu 9.
 

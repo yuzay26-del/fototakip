@@ -72,6 +72,12 @@ class FileResponse:
         self.path, self.mime, self.immutable, self.download, self.cleanup = path, mime, immutable, download, cleanup
 
 
+@dataclass
+class BytesResponse:
+    data: bytes
+    mime: str
+
+
 class Request:
     def __init__(self, handler: "Handler", con, user, token, match, query):
         self.h, self.con, self.user, self.token = handler, con, user, token
@@ -114,6 +120,9 @@ class Request:
             raise api.ApiError(404, "not_found", "Dosya bulunamadı.")
         return FileResponse(path, mime, **kw)
 
+    def image(self, data, mime) -> BytesResponse:
+        return BytesResponse(data, mime)
+
     def publish(self, event: dict):
         self._events.append({**event, "by": self.user["id"] if self.user else None})
 
@@ -126,6 +135,17 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if not self.server.cfg.quiet:
             super().log_message(fmt, *args)
+
+    def log_request(self, code="-", size="-"):
+        target = getattr(self, "path", "")
+        try:
+            path = urlsplit(target).path
+        except ValueError:
+            path = target.split("?", 1)[0]
+        if path.startswith("/api/takip/foto/"):
+            self.log_message('"%s %s %s" %s %s', self.command, path, self.request_version, code, size)
+        else:
+            super().log_request(code, size)
 
     def _token(self) -> str | None:
         authz = self.headers.get("Authorization", "")
@@ -170,6 +190,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_error(self, e: api.ApiError):
         self._send_json(e.status, {"error": {"code": e.code, "message": e.message, **e.extra}})
+
+    def _send_bytes(self, result: BytesResponse):
+        self.send_response(200)
+        self.send_header("Content-Type", result.mime)
+        self.send_header("Content-Length", str(len(result.data)))
+        self.send_header("Cache-Control", "private, no-store")
+        self._security_headers()
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(result.data)
 
     def _send_file(self, f: FileResponse):
         try:
@@ -290,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.bus.publish(ev)
                 if isinstance(result, FileResponse):
                     self._send_file(result)
+                elif isinstance(result, BytesResponse):
+                    self._send_bytes(result)
                 else:
                     self._send_json(200, result, cookie=req.set_cookie)
                 return
@@ -344,11 +376,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class SignatureHandler(Handler):
-    """İmza tünelinde yalnızca imza sayfası ve tek kullanımlık istekler."""
+    """İmza tünelinde yalnızca müşteriye açık sayfalar ve uçlar."""
     def _dispatch(self):
-        if (self.command, self.path) not in {
-            ("GET", "/imza.html"), ("GET", "/imza.js"), ("POST", "/api/imza")
-        }:
+        path = urlsplit(self.path).path
+        read = self.command in ("GET", "HEAD") and (
+            path in {"/imza.html", "/imza.js", "/takip.html", "/takip.js"}
+            or path.startswith("/api/takip/foto/")
+        )
+        if not read and (self.command, path) not in {("POST", "/api/imza"), ("POST", "/api/takip")}:
             self.send_error(404)
             return
         Handler._dispatch(self)

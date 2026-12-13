@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
+import secrets as random_secrets
 import shutil
 import sqlite3
 import tempfile
@@ -1244,6 +1246,13 @@ def update_task(req):
                 con.execute(f"UPDATE tasks SET {field}=? WHERE id=?", (value, t["id"]))
                 if "Teslim bilgilerini güncelledi" not in msgs:
                     msgs.append("Teslim bilgilerini güncelledi")
+        if "public_note" in body:
+            note = body["public_note"]
+            if not isinstance(note, str) or len(note) > 1000:
+                raise ApiError(400, "public_note", "Müşteriye açık açıklama en fazla 1000 karakterlik bir metin olmalı.")
+            if note != t["public_note"]:
+                con.execute("UPDATE tasks SET public_note=? WHERE id=?", (note, t["id"]))
+                msgs.append("Müşteri açıklamasını değiştirdi")
         if "work" in body:
             if t["status"] in ("review", "done"):
                 raise ApiError(409, "state", "Onaydaki veya bitmiş işte çalışma başlatılamaz.")
@@ -1796,6 +1805,166 @@ def share_login(req):
         raise ApiError(404, "not_found", "Kullanıcı bulunamadı.")
     local = req.h.server.lan_url() if getattr(req.h, "device", False) else ""
     return {"url": (share_address(req) if req.tunnel.status == "running" and req.tunnel.mode != "signature" else local or share_address(req)), "username": u["username"], "name": u["name"]}
+
+
+# ---------- müşteri takip bağlantıları ----------
+
+_TRACK_TICKET = re.compile(r"([0-9a-f]{32})\.([A-Za-z0-9_-]{32})")
+_TRACK_PHOTO_KEY = random_secrets.token_bytes(32)
+_TRACK_PHOTO_SECONDS = 300
+_TRACK_MIMES = ",".join("?" for _ in images.PUBLIC_MIMES)
+_TRACK_LOCK = threading.Lock()
+_TRACK_HITS = {}
+_TRACK_MINUTE = None
+
+
+@route("POST", r"/api/tasks/(?P<tid>\w+)/share")
+def create_share(req):
+    body = req.json()
+    days, photos = body.get("days", 7), body.get("show_photos", False)
+    with db.tx(req.con):
+        t = get_task(req, req.match["tid"], for_write=True)
+        if type(days) is not int or days not in (1, 7, 30) or type(photos) is not bool:
+            raise ApiError(400, "share_options", "1, 7 veya 30 gün seç ve fotoğraf tercihini belirt.")
+        address = share_address(req, signing_only=True)
+        sid, token = db.new_id(), random_secrets.token_urlsafe(24)
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        now = datetime.now(timezone.utc)
+        expires = (now + timedelta(days=days)).isoformat(timespec="seconds")
+        req.con.execute("""INSERT INTO share_links(id, task_id, token_hash, created_by, created_at, expires_at, show_photos)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (sid, t["id"], digest, req.user["id"], now.isoformat(timespec="seconds"), expires, photos))
+        audit.record(req.con, req.user["id"], "share_created", sid, task_label(t),
+                     [("Bitiş", None, expires), ("Fotoğraflar", None, photos)])
+    return {"id": sid, "url": address.rstrip("/") + "/takip.html#" + sid + "." + token, "expires_at": expires}
+
+
+@route("GET", r"/api/tasks/(?P<tid>\w+)/shares")
+def list_shares(req):
+    t = get_task(req, req.match["tid"])
+    now = db.now()
+    rows = req.con.execute("""SELECT s.id, u.name AS created_by, s.created_at, s.expires_at, s.revoked_at,
+                                     s.show_photos, s.views, s.last_seen_at
+                              FROM share_links s LEFT JOIN users u ON u.id=s.created_by
+                              WHERE s.task_id=? ORDER BY s.created_at DESC, s.rowid DESC""", (t["id"],))
+    return {"shares": [{**dict(row), "show_photos": bool(row["show_photos"]),
+                        "active": row["revoked_at"] is None and row["expires_at"] > now} for row in rows]}
+
+
+@route("DELETE", r"/api/shares/(?P<sid>\w+)")
+def revoke_share(req):
+    sid = req.match["sid"]
+    with db.tx(req.con):
+        share = req.con.execute("SELECT task_id, revoked_at FROM share_links WHERE id=?", (sid,)).fetchone()
+        if not share:
+            raise ApiError(404, "not_found", "İş bulunamadı.")
+        t = get_task(req, share["task_id"], for_write=True)
+        if share["revoked_at"] is None:
+            req.con.execute("UPDATE share_links SET revoked_at=? WHERE id=?", (db.now(), sid))
+            audit.record(req.con, req.user["id"], "share_revoked", sid, task_label(t))
+    return {"ok": True}
+
+
+def _track_limit(req, photo=False):
+    global _TRACK_MINUTE
+    ip = ipaddress.ip_address(req.h.client_address[0])
+    # Cloudflared yerel dinleyiciye bağlanır. Ağdan doğrudan gelen başlıklara güvenilmez.
+    if (ip.is_loopback and req.h._https() and req.tunnel.status == "running"
+            and req.tunnel.url == "https://" + req.h.headers.get("Host", "").lower()):
+        try:
+            ip = ipaddress.ip_address(req.h.headers.get("CF-Connecting-IP", ""))
+        except ValueError:
+            pass
+    key = (ip, photo)
+    minute = time.monotonic() // 60
+    with _TRACK_LOCK:
+        if _TRACK_MINUTE != minute:
+            _TRACK_HITS.clear()
+            _TRACK_MINUTE = minute
+        hits = _TRACK_HITS.get(key, 0)
+        if hits >= (120 if photo else 30) or (hits == 0 and len(_TRACK_HITS) >= 10000):
+            raise ApiError(429, "too_many_requests", "Çok fazla istek. Bir dakika sonra tekrar deneyin.")
+        _TRACK_HITS[key] = hits + 1
+
+
+def _track_gone():
+    return ApiError(410, "share_unavailable", "Bu takip bağlantısı artık kullanılamıyor.")
+
+
+def _active_share(con, sid, now):
+    row = con.execute("""SELECT s.id, s.task_id, s.token_hash, s.expires_at, s.show_photos, t.no, t.title,
+                                t.status, t.due, t.public_note, p.client, p.name AS site,
+                                EXISTS(SELECT 1 FROM signatures WHERE task_id=t.id) AS signed
+                         FROM share_links s JOIN tasks t ON t.id=s.task_id JOIN projects p ON p.id=t.project_id
+                         WHERE s.id=? AND s.revoked_at IS NULL AND s.expires_at>? AND t.deleted_at IS NULL""",
+                      (sid, now)).fetchone()
+    if not row:
+        raise _track_gone()
+    return row
+
+
+def _track_photo_signature(sid, pid, expiry):
+    return hmac.new(_TRACK_PHOTO_KEY, f"{sid}.{pid}.{expiry}".encode(), hashlib.sha256).hexdigest()
+
+
+@route("POST", "/api/takip", auth_required=False)
+def track_task(req):
+    _track_limit(req)
+    ticket = req.json().get("ticket")
+    match = _TRACK_TICKET.fullmatch(ticket) if isinstance(ticket, str) else None
+    if not match:
+        raise _track_gone()
+    sid, token = match.groups()
+    digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    with db.tx(req.con):
+        now = datetime.now(timezone.utc)
+        timestamp = now.isoformat(timespec="seconds")
+        row = _active_share(req.con, sid, timestamp)
+        if not hmac.compare_digest(row["token_hash"], digest):
+            raise _track_gone()
+        photos = []
+        if row["show_photos"]:
+            expiry = min(int(now.timestamp()) + _TRACK_PHOTO_SECONDS,
+                         int(datetime.fromisoformat(row["expires_at"]).timestamp()))
+            ids = req.con.execute(f"""SELECT p.id FROM task_photos tp JOIN photos p ON p.id=tp.photo_id
+                                      WHERE tp.task_id=? AND p.mime IN ({_TRACK_MIMES}) ORDER BY tp.created_at, p.id""",
+                                  (row["task_id"], *images.PUBLIC_MIMES))
+            for photo in ids:
+                pid = photo["id"]
+                sig = _track_photo_signature(sid, pid, expiry)
+                photos.append(f"/api/takip/foto/{pid}?l={sid}&e={expiry}&sig={sig}")
+        req.con.execute("UPDATE share_links SET views=views+1, last_seen_at=? WHERE id=?", (timestamp, sid))
+    return {"no": wo(row["no"]), "title": row["title"], "client": row["client"], "site": row["site"],
+            "status": STATUS_NAMES[row["status"]], "due": row["due"], "public_note": row["public_note"],
+            "photos": photos, "delivery_url": "#teslim-belgesi" if row["status"] == "done" and row["signed"] else None}
+
+
+@route("GET", r"/api/takip/foto/(?P<pid>\w+)", auth_required=False)
+def track_photo(req):
+    _track_limit(req, photo=True)
+    pid = req.match["pid"]
+    sid, expiry, sig = (req.query.get(k, "") for k in ("l", "e", "sig"))
+    missing = ApiError(404, "not_found", "Fotoğraf bulunamadı.")
+    if not (re.fullmatch(r"[0-9a-f]{32}", sid) and re.fullmatch(r"[0-9]{1,12}", expiry)
+            and re.fullmatch(r"[0-9a-f]{64}", sig)):
+        raise missing
+    if not hmac.compare_digest(sig, _track_photo_signature(sid, pid, expiry)) or int(expiry) <= time.time():
+        raise missing
+    # Bağlantının etkinliği ve fotoğraf üyeliği aynı sorguda denetlenir.
+    row = req.con.execute("""SELECT p.thumb_path, p.mime FROM share_links s JOIN tasks t ON t.id=s.task_id
+                             JOIN task_photos tp ON tp.task_id=t.id JOIN photos p ON p.id=tp.photo_id
+                             WHERE s.id=? AND s.revoked_at IS NULL AND s.expires_at>? AND t.deleted_at IS NULL
+                               AND s.show_photos=1 AND p.id=?""", (sid, db.now(), pid)).fetchone()
+    if not row or row["mime"] not in images.PUBLIC_MIMES:
+        raise missing
+    try:
+        with open(os.path.join(req.cfg.data_dir, "photos", row["thumb_path"]), "rb") as file:
+            data = images.public_photo(file.read(), row["mime"])
+    except FileNotFoundError:
+        raise missing
+    if data is None:
+        raise missing
+    return req.image(data, row["mime"])
 
 
 @route("POST", r"/api/tasks/(?P<tid>\w+)/invite")

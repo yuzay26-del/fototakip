@@ -256,7 +256,7 @@ class IslemGecmisiTest(unittest.TestCase):
         db.init(path)
         con = db.connect(path)
         try:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
             self.assertEqual(con.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], tasks)
             self.assertEqual(con.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 0)
         finally:

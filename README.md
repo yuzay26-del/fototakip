@@ -2,7 +2,9 @@
 
 Saha teknisyenleri için fotoğraf tabanlı iş takibi. Her iş bir fotoğrafla açılır ("önce") ve bir fotoğrafla kapanır ("sonra"). Yönetici iki fotoğrafı karşılaştırır, onaylar ya da gerekçe yazarak geri gönderir.
 
-**Durum: v1.5.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+**Durum: v1.6.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+
+1.6.0 ile iş ayrıntısındaki **Takip bağlantısı** bölümünden 1, 7 veya 30 gün geçerli, iptal edilebilir müşteri bağlantısı oluşturabilirsiniz. Müşteri sayfası iş durumunu, planlanan teslimi, müşteriye açık açıklamayı ve seçtiğinizde üstverisi ayıklanmış fotoğrafları gösterir. İmzalı tamamlanan işlerde teslim özeti PDF olarak kaydedilebilir. Bağlantı için tünelin açık ve aynı adreste olması gerekir. Geçici tünelin adresi değişirse ekip yeni adresten bağlantı oluşturabilir.
 
 1.5.0 ile müşteri profili iletişim ve konum bilgilerini, notları, iş sayılarını, son işleri, fotoğrafları, garantileri ve imzalı teslim belgelerini tek ekranda topluyor. Teknisyen profili Harita’dan açabilir ve kendisine atanmış işlerin kayıtlarını görür.
 

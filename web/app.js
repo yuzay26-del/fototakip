@@ -1570,7 +1570,7 @@ function viewIntegrations() {
     <div class="integ-grid">
     <div class="stack" style="gap:10px">
       <div class="sec-h" style="margin:0"><h4>${ic('nav', 's')}Dışarıdan erişim</h4><span class="pill ${stCls}">${stName2}</span></div>
-      ${T.run_status === 'running' && T.run_mode === 'signature' ? '<p>İş ayrıntısında Müşteri imzası bölümünden QR kod oluştur.</p>' : ''}
+      ${T.run_status === 'running' && T.run_mode === 'signature' ? '<p>İş ayrıntısında imza isteği veya takip bağlantısı oluştur.</p>' : ''}
       ${T.run_status === 'running' && T.run_url && T.run_mode !== 'signature' ? '<button class="btn" data-act="qr" data-kind="login">Bağlantı QR kodu</button>' : ''}
       ${T.run_url && T.run_mode !== 'signature' ? `<div class="url-box"><a href="${esc(T.run_url)}" target="_blank" rel="noopener" class="mono">${esc(T.run_url)}</a><button class="btn" data-act="copyUrl">Kopyala</button></div>` : ''}
       ${T.run_error ? `<div class="note" style="border-color:var(--danger)"><b>Sorun:</b> ${esc(T.run_error)}</div>` : ''}
@@ -1578,7 +1578,7 @@ function viewIntegrations() {
         ${demoUsers.map(u => `<form class="row" data-form="resetPw" data-uid="${u.id}" style="margin-top:6px"><span style="min-width:70px">@${esc(u.username)}</span><input id="rp-${u.id}" class="input" type="password" minlength="8" placeholder="En az 8 karakter" data-keep autocomplete="new-password" style="flex:1 1 140px" required><button class="btn" type="submit">Değiştir</button></form>`).join('')}</div>` : ''}
       <div class="opts">
         ${radio('off', 'Kapalı', 'İnternet tüneli kapalı.')}
-        ${radio('signature', 'İmza tüneli', 'Yalnızca müşteri imzası. Ekip girişi ve pano kapalı kalır.')}
+        ${radio('signature', 'İmza tüneli', 'Müşteri imzası ve takip bağlantıları. Ekip girişi ve pano kapalı kalır.')}
         ${radio('quick', 'Hızlı tünel', 'Ücretsiz, hesap gerekmez. Adres her başlatmada değişir.')}
         ${radio('named', 'Kendi alan adım', 'Ücretsiz Cloudflare hesabı + Cloudflare\'deki alan adın. Adres sabit.')}
       </div>
@@ -1734,7 +1734,10 @@ function renderSheet() {
 
       <section class="panel sig"><div class="sec-h"><h4>${ic('sign', 's')}Müşteri imzası</h4>${t.signature ? `<span class="muted">${esc(t.signature.signer)}, ${fmtTime(t.signature.at)}</span>` : ''}</div>
         ${t.signature ? `<img src="/files/signature/${t.id}?v=${encodeURIComponent(t.signature.at)}" alt="Müşteri imzası">` : ''}
-        ${canEdit && !t.signature ? '<button class="btn" data-act="qr" data-kind="signature">QR ile imza iste</button>' : ''}
+        <div class="bar">
+          ${canEdit && !t.signature ? '<button class="btn" data-act="qr" data-kind="signature">QR ile imza iste</button>' : ''}
+          <button class="btn" data-act="taskShares">Takip bağlantısı</button>
+        </div>
         ${canEdit ? `<canvas id="sig-pad" width="800" height="240" aria-label="İmza alanı"></canvas>
         <div class="bar"><label class="vh" for="sig-name">İmzalayan</label><input id="sig-name" class="input grow" style="flex:1 1 180px" placeholder="İmzalayanın adı" value="${esc(t.signature?.signer ?? '')}" data-keep>
           <button class="btn icon" data-act="sigClear" aria-label="Temizle" title="Temizle">${ic('x', 's')}</button><button class="btn primary" data-act="sigSave">${ic('check', 's')}Kaydet</button></div>` : ''}
@@ -1895,6 +1898,12 @@ async function submitPhotos(files, params, { openAfter = true } = {}) {
 }
 
 let swallowClick = false;
+function qrSvg(url) {
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  return qr.createSvgTag(6, 24);
+}
 async function shareQr(kind, uid) {
   const id = S.open;
   let url, title, caption;
@@ -1914,14 +1923,11 @@ async function shareQr(kind, uid) {
       caption = 'Giriş ekranını açmak için okutun.';
     }
     if (url.startsWith('http:')) caption += ' Yerel ağ · Şifresiz HTTP';
-    const qr = qrcode(0, 'M');
-    qr.addData(url);
-    qr.make();
     const dialog = document.createElement('dialog');
     dialog.className = 'task-dialog';
     dialog.setAttribute('aria-label', title);
     dialog.innerHTML = `<div class="stack"><h2>${esc(title)}</h2>
-      <div class="qr-code">${qr.createSvgTag(6, 24)}</div>
+      <div class="qr-code">${qrSvg(url)}</div>
       <p role="status">${esc(caption)}</p>
       <div class="bar"><button class="btn" type="button">Kapat</button>
       ${kind === 'signature' ? '<button class="btn bad" type="button">İsteği iptal et</button>' : ''}</div></div>`;
@@ -1953,6 +1959,113 @@ async function shareQr(kind, uid) {
     } else dialog.onclose = () => dialog.remove();
     dialog.showModal();
   } catch (e) { fail(e); }
+}
+
+function showTaskShares() {
+  const t = task(S.open);
+  const edit = mine(t);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'task-dialog';
+  dialog.dataset.tid = t.id;
+  dialog.setAttribute('aria-labelledby', 'track-links-title');
+  dialog.innerHTML = `<div class="stack">
+    <h2 id="track-links-title">Takip bağlantısı · ${esc(t.no_label)}</h2>
+    ${edit ? `<form class="stack" data-form="shareNote">
+      <label class="field">Müşteriye açık açıklama<textarea class="input" name="public_note" rows="3" maxlength="1000"></textarea></label>
+      <div class="bar"><button class="btn">Açıklamayı kaydet</button></div>
+    </form>
+    <form class="bar share-options" data-form="createTaskShare">
+      <label class="field">Geçerlilik süresi<select class="select" name="days">
+        <option value="1">1 gün</option><option value="7" selected>7 gün</option><option value="30">30 gün</option>
+      </select></label>
+      <label class="row"><input type="checkbox" name="show_photos">Fotoğrafları göster</label>
+      <button class="btn primary">Oluştur</button>
+    </form>
+    <div class="stack" data-share-result hidden>
+      <label class="field">Müşteri bağlantısı<input class="input" name="share_url" readonly></label>
+      <div class="qr-code" role="img" aria-label="Takip bağlantısının QR kodu"></div>
+      <div class="bar"><button class="btn" data-act="copyTaskShare">Kopyala</button>
+        ${navigator.share ? '<button class="btn" data-act="nativeTaskShare">Paylaş</button>' : ''}</div>
+    </div>` : ''}
+    <div class="sec-h"><h3>Etkin bağlantılar</h3><button class="btn" data-act="refreshTaskShares">Yenile</button></div>
+    <div data-share-list aria-live="polite"></div>
+    <span role="status"></span>
+    <div class="bar"><button class="btn" data-act="closeTaskShares">Kapat</button></div>
+  </div>`;
+  if (edit) dialog.querySelector('[name=public_note]').value = t.public_note;
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  loadTaskShares(dialog);
+}
+
+async function loadTaskShares(dialog) {
+  const list = dialog.querySelector('[data-share-list]');
+  list.setAttribute('aria-busy', 'true');
+  try {
+    const data = await api('GET', `/api/tasks/${dialog.dataset.tid}/shares`);
+    const t = task(dialog.dataset.tid);
+    const edit = t && mine(t);
+    const active = data.shares.filter(s => s.active);
+    list.innerHTML = active.length ? active.map(s => `<div class="share-row bar">
+      <div class="grow"><b>${esc(s.created_by || 'Bilinmeyen kullanıcı')}</b>
+        <small>Bitiş · ${dateTime(s.expires_at)}</small>
+        <small>${s.views} görüntülenme · ${s.show_photos ? 'Fotoğraflar açık' : 'Fotoğraflar kapalı'}</small>
+        <small>Son görülme · ${s.last_seen_at ? dateTime(s.last_seen_at) : 'Henüz görülmedi'}</small></div>
+      ${edit ? `<button class="btn bad" data-act="revokeTaskShare" data-id="${esc(s.id)}">İptal et</button>` : ''}
+    </div>`).join('') : '<p class="muted">Etkin bağlantı yok.</p>';
+  } catch (e) { list.textContent = e.message; }
+  finally { list.removeAttribute('aria-busy'); }
+}
+
+async function createTaskShare(form) {
+  const dialog = form.closest('dialog'), button = form.querySelector('button');
+  const data = new FormData(form), status = dialog.querySelector('[role=status]');
+  const result = dialog.querySelector('[data-share-result]');
+  button.disabled = true;
+  try {
+    const share = await api('POST', `/api/tasks/${dialog.dataset.tid}/share`,
+      { days: Number(data.get('days')), show_photos: data.has('show_photos') });
+    result.dataset.id = share.id;
+    result.querySelector('input').value = share.url;
+    result.querySelector('.qr-code').innerHTML = qrSvg(share.url);
+    result.hidden = false;
+    status.textContent = 'Bağlantı oluşturuldu';
+    await loadTaskShares(dialog);
+  } catch (e) { status.textContent = e.message; }
+  finally { button.disabled = false; }
+}
+
+async function revokeTaskShare(button) {
+  const dialog = button.closest('dialog'), status = dialog.querySelector('[role=status]');
+  button.disabled = true;
+  try {
+    await api('DELETE', `/api/shares/${button.dataset.id}`);
+    const result = dialog.querySelector('[data-share-result]');
+    if (result?.dataset.id === button.dataset.id) {
+      result.hidden = true;
+      result.querySelector('input').value = '';
+      result.querySelector('.qr-code').textContent = '';
+    }
+    status.textContent = 'Bağlantı iptal edildi';
+    await loadTaskShares(dialog);
+  } catch (e) { status.textContent = e.message; }
+  finally { button.disabled = false; }
+}
+
+async function saveShareNote(form) {
+  const dialog = form.closest('dialog'), status = dialog.querySelector('[role=status]');
+  const t = task(dialog.dataset.tid), button = form.querySelector('button');
+  if (!t) { status.textContent = 'İş bulunamadı.'; return; }
+  button.disabled = true;
+  try {
+    await api('PATCH', `/api/tasks/${t.id}`, {public_note: form.elements.public_note.value, version: t.version});
+    status.textContent = 'Açıklama kaydedildi';
+    await reload();
+  } catch (e) {
+    status.textContent = e.message;
+    if (e.status === 409) reload().catch(() => {});
+  } finally { button.disabled = false; }
 }
 
 function taskMenu(id) {
@@ -2079,6 +2192,21 @@ const acts = {
   taskMenu: a => taskMenu(a.dataset.id),
   workToggle: () => { S.workOpen = !S.workOpen; renderMain(); },
   qr: a => shareQr(a.dataset.kind, a.dataset.id),
+  taskShares: showTaskShares,
+  closeTaskShares: a => a.closest('dialog').close(),
+  refreshTaskShares: a => loadTaskShares(a.closest('dialog')),
+  revokeTaskShare,
+  copyTaskShare: async a => {
+    const dialog = a.closest('dialog'), input = dialog.querySelector('[name=share_url]');
+    const status = dialog.querySelector('[role=status]');
+    try { await navigator.clipboard.writeText(input.value); status.textContent = 'Bağlantı kopyalandı'; }
+    catch { input.focus(); input.select(); status.textContent = 'Seçili bağlantıyı kopyalayın.'; }
+  },
+  nativeTaskShare: async a => {
+    const dialog = a.closest('dialog');
+    try { await navigator.share({ title: 'FotoTakip · İş takibi', url: dialog.querySelector('[name=share_url]').value }); }
+    catch (e) { if (e.name !== 'AbortError') dialog.querySelector('[role=status]').textContent = 'Bağlantı paylaşılamadı.'; }
+  },
   sessions: showSessions,
   revokeSession: async a => {
     if (!confirm(a.dataset.id === 'others' ? 'Diğer tüm oturumlar kapatılsın mı?' : 'Seçilen oturum kapatılsın mı?')) return;
@@ -2376,6 +2504,8 @@ const changes = {
   skIcon: el => { const c = el.closest('form')?.querySelector(`input[name="ms-color"][value="${el.dataset.color}"]`); if (c) c.checked = true; }
 };
 const forms = {
+  createTaskShare,
+  shareNote: saveShareNote,
   planning: async form => {
     const d = new FormData(form);
     const data = {warranty:d.get('warranty')};

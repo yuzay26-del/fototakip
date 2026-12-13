@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -114,6 +115,27 @@ class YetkiTest(unittest.TestCase):
         self.assertIn("phone", saha1)  # ekip üyesinin iletişim bilgisi
         saha2 = next((u for u in lb["users"] if u["name"] == "Saha İki"), None)
         self.assertTrue(saha2 is None or "phone" not in saha2)
+
+    def test_share_visibility_for_field_lead_and_manager(self):
+        owner = self.c("yonetici")
+        project = owner.boot()["projects"][0]["id"]
+        assignee = self.uid("saha2")
+        task = owner.call("POST", "/api/tasks", {"project_id": project, "title": "Takip yetkisi",
+                                                 "assignee_id": assignee})[1]
+        path = "/api/tasks/" + task["id"]
+        with mock.patch.object(api, "share_address", return_value="https://takip.example.test"):
+            status, share = owner.call("POST", path + "/share", {})
+        self.assertEqual(status, 200, share)
+        link = "/api/shares/" + share["id"]
+        for username in ("saha1", "lider"):
+            client = self.c(username)
+            self.assertEqual(client.call("GET", path + "/shares")[0], 404)
+            self.assertEqual(client.call("DELETE", link)[0], 404)
+        manager = self.c("yonetici2")
+        self.assertEqual(manager.call("GET", path + "/shares")[0], 200)
+        self.assertEqual(owner.call("DELETE", path)[0], 200)
+        self.assertEqual(manager.call("GET", path + "/shares")[0], 404)
+        self.assertEqual(manager.call("DELETE", link)[0], 404)
 
     def test_notice_hierarchy_and_schedule(self):
         import time
