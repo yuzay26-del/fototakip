@@ -4,7 +4,9 @@ Açık işler ve bekleyen kararlar listesi. Bağlayıcı bir çalışma kuralı 
 
 **Etiketler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** sahibin kararı gerekir
 
-Son denetim: **1.2.0**. 80 Python testi geçiyor (Linux, Python 3.14). 1.2.0 çöp kutusunu (yol haritası 49) ve FT-006 testlerini getirdi. Şema sürümü 7: 1.1.0 yedekleri ve telefondaki veriler açılışta kendiliğinden göç eder.
+Son denetim: **1.3.0**. Android sürüm kodu 8. Şema 7 olarak kaldı. Eksik medya, geçmişten seçim, kurtarma kopyası, şifreleme ve hata durumları için testler eklendi. Gerçek Android cihazda Keystore ile günlük yedeğin oluşturulması ve yeniden başlatmadan sonra açılması doğrulanmalı.
+
+Önceki denetim: **1.2.0**. 80 Python testi geçiyor (Linux, Python 3.14). 1.2.0 çöp kutusunu (yol haritası 49) ve FT-006 testlerini getirdi. Şema sürümü 7: 1.1.0 yedekleri ve telefondaki veriler açılışta kendiliğinden göç eder.
 
 ## Sahibin kararları
 

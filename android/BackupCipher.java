@@ -57,4 +57,45 @@ final class BackupCipher {
    out.write(plain);
   }
  }
+ // FTL1: cihaz anahtarı yalnızca tek kullanımlık yedek parolasını sarar.
+ private static char[] password(byte[] raw){
+  char[] chars=new char[raw.length*2];
+  for(int i=0;i<raw.length;i++){
+   chars[2*i]=Character.forDigit((raw[i]>>>4)&15,16);
+   chars[2*i+1]=Character.forDigit(raw[i]&15,16);
+  }
+  Arrays.fill(raw,(byte)0);
+  return chars;
+ }
+ static void openLocal(File file,OutputStream out,SecretKey device)throws Exception{
+  try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+   if(in.readInt()!=0x46544c31)throw new IOException();
+   byte[] iv=new byte[12], wrapped=new byte[48];
+   in.readFully(iv);in.readFully(wrapped);
+   Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+   aes.init(Cipher.DECRYPT_MODE,device,new GCMParameterSpec(128,iv));
+   char[] pass=password(aes.doFinal(wrapped));
+   try{BackupCipher.decrypt(in,out,pass,8L<<30);}finally{Arrays.fill(pass,(char)0);}
+  }
+ }
+ static void sealLocal(File src,File dst,SecretKey device)throws Exception{
+  MessageDigest plain=MessageDigest.getInstance("SHA-256");
+  try(DigestInputStream in=new DigestInputStream(new BufferedInputStream(new FileInputStream(src),262144),plain);
+      DataOutputStream out=new DataOutputStream(new FileOutputStream(dst))){
+   Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+   aes.init(Cipher.ENCRYPT_MODE,device);
+   byte[] raw=new byte[32];
+   new SecureRandom().nextBytes(raw);
+   out.writeInt(0x46544c31);out.write(aes.getIV());out.write(aes.doFinal(raw));
+   char[] pass=password(raw);
+   try{if(BackupCipher.encrypt(in,out,pass)!=src.length())throw new IOException();}
+   finally{Arrays.fill(pass,(char)0);}
+  }
+  MessageDigest check=MessageDigest.getInstance("SHA-256");
+  openLocal(dst,new DigestOutputStream(new OutputStream(){
+   public void write(int b){}
+   public void write(byte[] b,int off,int len){}
+  },check),device);
+  if(!MessageDigest.isEqual(plain.digest(),check.digest()))throw new IOException();
+ }
 }

@@ -26,6 +26,26 @@ public class BackupCipherTest {
   reject(Arrays.copyOf(data,data.length+1),PASS,input.length);
   data[123]^=1;
   reject(data,PASS,input.length);
+  javax.crypto.KeyGenerator gen=javax.crypto.KeyGenerator.getInstance("AES");
+  gen.init(256);
+  javax.crypto.SecretKey key=gen.generateKey();
+  File src=File.createTempFile("local-test", ".zip"), dst=File.createTempFile("local-test", ".ftl");
+  try{
+   java.nio.file.Files.write(src.toPath(),input);
+   BackupCipher.sealLocal(src,dst,key);
+   restored.reset();
+   BackupCipher.openLocal(dst,restored,key);
+   if(!Arrays.equals(input,restored.toByteArray()))throw new AssertionError();
+   try{
+    BackupCipher.openLocal(dst,restored,gen.generateKey());
+    throw new AssertionError("Wrong device accepted");
+   }catch(GeneralSecurityException expected){}
+   try(FileOutputStream extra=new FileOutputStream(dst,true)){extra.write(0);}
+   try{
+    BackupCipher.openLocal(dst,restored,key);
+    throw new AssertionError("Corruption accepted");
+   }catch(IOException expected){}
+  }finally{src.delete();dst.delete();}
   System.out.println("BackupCipher OK");
  }
 }

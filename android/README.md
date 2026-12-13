@@ -1,4 +1,4 @@
-# FotoTakip Android 1.1.0
+# FotoTakip Android 1.3.0
 
 Android 8 ve üzeri ARM64 cihazlar için yerel WebView ve Python sunucusu. Ekran kapansa da sunucu Android ön plan servisinde çalışır. Bildirim izni verildiğinde kalıcı bildirimden durdurabilirsiniz. **Yönetim → Sistem → Bağlantılar → Sunucu ayarları ve durdurma** altında açılışta başlatma ve işlemciyi uyanık tutma seçenekleri bulunur. İkisi de başlangıçta kapalıdır. Uyanık tutma pil tüketir. Biri açıldığında FotoTakip pil optimizasyonundan muafiyet ister; muafiyet olmadan Android ekran kapalıyken ağı keser ve ekip sunucuya ulaşamaz. Açılışta başlatma açıksa sunucu uygulama güncellendikten sonra da kendiliğinden başlar. Android pil kısıtlamaları, zorla durdurma ve üretici ayarları erişimi veya yedeklemeyi kesebilir.
 
@@ -15,9 +15,15 @@ Sahip hesabında **Yönetim → Sistem → Bağlantılar** bölümünü açın.
 
 **Google Drive’a şifreli yedekle** en az 12 karakterli ayrı bir parola ister, şifreli bir FTK dosyası oluşturur ve Google Drive uygulamasına salt okunur dosya izniyle iletir. Google Drive yüklü olmalıdır. Gerekirse Google oturumunu açın, hesabı ve klasörü kontrol edin, Kaydet’e dokunun. Yükleme sonucunu Drive’da kontrol edin. FotoTakip Google parolası veya Drive erişim anahtarı saklamaz. Her yükleme için kullanıcı etkileşimi gerekir.
 
-Parolayı güvenli bir parola yöneticisinde saklayın. FotoTakip parolayı kaydetmez ve kayıp parolayı kurtaramaz. FTK biçimi PBKDF2-HMAC-SHA256 (600.000 yineleme, rastgele 16 bayt tuz) ve AES-256-GCM kullanır. Her blok ve bitiş kaydı doğrulanır. **Yedek indir** ile alınan normal ZIP ve yerel günlük kopya bu parola korumasına sahip değildir.
+Parolayı güvenli bir parola yöneticisinde saklayın. FotoTakip parolayı kaydetmez ve kayıp parolayı kurtaramaz. FTK biçimi PBKDF2-HMAC-SHA256 (600.000 yineleme, rastgele 16 bayt tuz) ve AES-256-GCM kullanır. Her blok ve bitiş kaydı doğrulanır. **Yedek indir** ile alınan normal ZIP şifresizdir.
 
-Günlük yedek etkinse çalışan servis 15 dakikada bir kontrol ederek en son günlük kopyayı telefonun özel alanında saklar. Bu kopya otomatik olarak Drive’a gönderilmez.
+### Telefonda geri yükleme
+
+**Yönetim → Sistem → Bağlantılar → Telefonda günlük yedek** bölümünde günlük yedeklemeyi açın. Servis açıkken 15 dakikada bir kontrol edilir. Son yedi farklı yedekleme gününün birer kopyası tutulur. Aynı gün tekrar kaydetmek o günün kopyasını yeniler. Büyük arşivler için yeterli depolama alanı bırakın.
+
+Yeni Android yerel kopyaları cihazdaki Android Keystore anahtarıyla korunur. Her kopya için ayrı rastgele parola üretilir. Şifreleme sonrasında içerik açılarak SHA-256 özeti karşılaştırılır. Eski ZIP kopyaları da okunur. **Telefonun kaybı veya uygulamanın kaldırılması durumunda yerel kopyalar kullanılamaz.** Drive’a şifreli yedek ayrıca ve elle gönderilmelidir.
+
+Bir tarih seçip **Seçilen kopyayı geri yükle** düğmesine dokunun. Sunucuyu durdurup yeniden açmadan önce işlemi iptal edebilirsiniz. İlk kurulum dışında veri değiştirilmeden önce son durum için ayrı bir kurtarma kopyası oluşturulur. Sonraki geri yükleme bu kopyayı yeniler. Mevcut fotoğraf veya imza eksikse kurtarma kopyası yerine eski veri klasörü korunur. Bu klasör doğrudan menüden açılamaz. Şifreleme veya alan hatasında işlem durur ve mevcut veriler korunur. Yedekler oturumları, entegrasyon anahtarlarını ve henüz yüklenmemiş fotoğraf kuyruğunu içermez.
 
 Yeni telefonda ilk kurulum ekranında **Drive veya telefondan yedek yükle** seçeneğine dokunun. Kurulu cihazda önce sahip hesabıyla Bağlantılar bölümünden mevcut verileri ayrıca yedekleyin. Android dosya seçicide Drive’dan veya telefondan FTK dosyasını seçin ve yedek parolasını yazın. Şifresiz ZIP dosyası için parola alanını boş bırakın. Yalnız kendi güvenilir yedeğinizi kullanın. Arşiv ve açılmış içerik için ayrı ayrı en fazla 8 GiB ve yeterli boş alan gerekir. Dosyalar ve veritabanı doğrulandıktan sonra sunucuyu durdurup uygulamayı yeniden açın. **Yeni sunucu açılınca önceki kayıtlar silinir.** Yedekteki kullanıcı bilgileriyle giriş yapın. Oturumlar silinir, tünel ve API anahtarları yeniden girilir. Uygulamayı kaldırmadan önce harici yedek alın. Dışa aktarılan ZIP şifrelenmemiş müşteri bilgileri, fotoğraflar, hesap parola özetleri ve imzalar içerir. Oturumlar ve gizli entegrasyon anahtarları dahil edilmez.
 

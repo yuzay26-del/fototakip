@@ -15,7 +15,7 @@ import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 
-from . import __version__, ai_review, auth, db, geo, images, perms, secrets, signing, tunnel
+from . import __version__, ai_review, auth, backups, db, geo, images, perms, secrets, signing, tunnel
 
 STATUSES = ("open", "progress", "review", "done")
 STATUS_NAMES = {"open": "Açık", "progress": "Devam ediyor", "review": "Onay bekliyor", "done": "Tamamlandı"}
@@ -1734,21 +1734,12 @@ def backup(req):
     need_owner(req)
     tmp = tempfile.mkdtemp(prefix="fototakip-backup-")
     try:
-        snap = os.path.join(tmp, "fototakip.db")
-        dst = sqlite3.connect(snap)
-        with db.WRITE_LOCK:
-            req.con.backup(dst)
-        db.scrub_backup(dst)
-        dst.close()
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         zpath = os.path.join(tmp, f"fototakip-yedek-{stamp}.zip")
-        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED) as z:
-            z.write(snap, "fototakip.db")
-            for sub in ("photos", "signatures", "backgrounds"):
-                base = os.path.join(req.cfg.data_dir, sub)
-                if os.path.isdir(base):
-                    for name in os.listdir(base):
-                        z.write(os.path.join(base, name), f"{sub}/{name}")
+        try:
+            backups.create(req.con, req.cfg.data_dir, zpath)
+        except (ValueError, sqlite3.Error, OSError, zipfile.BadZipFile) as exc:
+            raise ApiError(409, "backup_invalid", "Yedek doğrulanamadı. Medya dosyalarını ve boş alanı kontrol edin.") from exc
         return req.file(zpath, "application/zip", download=os.path.basename(zpath), cleanup=tmp)
     except Exception:
         shutil.rmtree(tmp, ignore_errors=True)

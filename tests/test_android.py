@@ -99,6 +99,103 @@ class Android(unittest.TestCase):
             self.assertFalse(con.execute("SELECT 1 FROM sessions").fetchone())
             self.assertTrue(con.execute("SELECT 1 FROM tasks").fetchone())
 
+    def test_incomplete_media_preserves_good_daily_and_blocks_export(self):
+        self.login()
+        storage.snapshot(self.cfg)
+        original = storage.ARCHIVE.read_bytes()
+        with closing(db.connect(self.cfg.db_path)) as con:
+            path = self.root/"photos"/con.execute("SELECT path FROM photos LIMIT 1").fetchone()[0]
+        path.unlink()
+        for missing in (True, False):
+            if not missing:
+                path.touch()
+            self.assertEqual(self.call("/api/admin/device-backup", {"action":"save"})[0], 409)
+            self.assertTrue(storage.state()["error"])
+            self.assertEqual(self.call("/api/backup")[0], 409)
+            self.assertEqual(storage.ARCHIVE.read_bytes(), original)
+        storage.PENDING.touch()
+        storage.restore()
+        storage.cleanup_previous()
+        self.assertNotEqual(storage.active(), self.root)
+        self.assertTrue((storage.active()/"photos"/path.name).stat().st_size)
+        self.assertTrue((self.root/"fototakip.db").exists())
+
+    def test_history_selection_and_recovery(self):
+        self.login()
+        import time
+        endpoint = "/api/admin/device-backup"
+        for day in range(9, 0, -1):
+            storage.snapshot(self.cfg)
+            stamp = time.time() - 86400*day
+            os.utime(storage.ARCHIVE, (stamp, stamp))
+        storage.snapshot(self.cfg)
+        copies = storage.state()["copies"]
+        self.assertEqual(len(copies), 7)
+        self.assertEqual(self.call(endpoint, {"action":"restore","copy":"../daily.zip"})[0], 404)
+        with closing(db.connect(self.cfg.db_path)) as con:
+            db.set_setting(con, "test_marker", "current")
+        self.assertEqual(self.call(endpoint, {"action":"restore","copy":copies[-1]["id"]})[0], 200)
+        storage.restore()
+        self.assertEqual(storage.ERROR, "")
+        with closing(db.connect(str(storage.active()/"fototakip.db"))) as con:
+            self.assertEqual(db.setting(con, "test_marker", "old"), "old")
+        stage = storage.prepare(self.root/"recovery.zip")
+        with closing(db.connect(str(stage/"fototakip.db"))) as con:
+            self.assertEqual(db.setting(con, "test_marker", ""), "current")
+
+    def test_vault_failure_never_falls_back_to_plaintext(self):
+        self.login()
+        storage.snapshot(self.cfg)
+        previous = storage.ARCHIVE.read_bytes()
+        with patch.dict(os.environ, FT_VAULT="1"), patch.object(storage, "vault", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                storage.snapshot(self.cfg)
+        self.assertEqual(storage.ARCHIVE.read_bytes(), previous)
+        self.assertTrue(storage.ERROR)
+
+    def test_unrelated_files_not_exported(self):
+        self.login()
+        (self.root/"photos"/"unused.jpg").write_bytes(b"not referenced")
+        storage.snapshot(self.cfg)
+        with zipfile.ZipFile(storage.ARCHIVE) as z:
+            self.assertNotIn("photos/unused.jpg", z.namelist())
+            self.assertIsNone(z.testzip())
+
+    def test_failed_recovery_does_not_switch_data(self):
+        self.login()
+        storage.snapshot(self.cfg)
+        storage.PENDING.touch()
+        with patch.object(storage, "write_copy", side_effect=ValueError("vault unavailable")):
+            storage.restore()
+        self.assertEqual(storage.active(), self.root)
+        self.assertFalse(list(self.root.glob("restored-*")))
+        self.assertFalse((self.root/"previous").exists())
+        self.assertTrue(storage.ERROR)
+        self.assertTrue((self.root/"fototakip.db").exists())
+
+    def test_vault_file_protocol(self):
+        # Android gözlemcisinin dosya teslimini benzet. Kripto ayrıca Java'da sınanır.
+        def worker(_):
+            marker, = self.root.glob("vault-*.job")
+            directory = marker.with_suffix("")
+            data = (directory/"input").read_bytes()
+            if (directory/"seal").exists():
+                result = b"FTL1" + data
+            else:
+                self.assertTrue(data.startswith(b"FTL1"))
+                result = data[4:]
+            (directory/"output").write_bytes(result)
+            (directory/"ok").touch()
+        self.login()
+        with patch.dict(os.environ, FT_VAULT="1"), patch.object(storage, "time") as clock:
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = worker
+            storage.snapshot(self.cfg)
+            self.assertTrue(storage.state()["copies"][0]["encrypted"])
+            stage = storage.local_stage(storage.ARCHIVE)
+            self.assertTrue((stage/"fototakip.db").exists())
+            self.assertFalse(list(self.root.glob("vault-*")))
+
     # ---- FT-006 ----
     def test_cleanup_keeps_only_active_copy(self):
         """Arka arkaya geri yüklemelerde diskte yalnızca etkin kopya kalır, kök veriler bir kez temizlenir."""

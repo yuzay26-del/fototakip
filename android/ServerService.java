@@ -11,6 +11,7 @@ public final class ServerService extends Service {
  static volatile boolean started;
  private PowerManager.WakeLock wake;
  private File data;
+ private static LocalVault vault;
  private final Handler handler=new Handler(Looper.getMainLooper());
  private final Runnable renew=new Runnable(){
   public void run(){
@@ -98,6 +99,9 @@ public final class ServerService extends Service {
    Os.setenv("TMPDIR",getCacheDir().getPath(),true);
    Os.setenv("HOME",getFilesDir().getPath(),true);
    Os.setenv("FT_DATA",data.getPath(),true);
+   vault=new LocalVault(data);
+   vault.startWatching();
+   Os.setenv("FT_VAULT","1",true);
    Os.setenv("FT_KEY",Main.key,true);
    File cf=new File(getApplicationInfo().nativeLibraryDir,"libcloudflared.so");
    if(cf.canExecute()) Os.setenv("FOTOTAKIP_CLOUDFLARED",cf.getAbsolutePath(),true);

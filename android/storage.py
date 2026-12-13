@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import re
 import stat
+import uuid
 import shutil
 import sqlite3
 import tempfile
@@ -12,7 +13,7 @@ import threading
 import time
 import zipfile
 
-from fototakip import api, db
+from fototakip import api, backups, db
 
 ROOT = Path(os.environ["FT_DATA"])
 ARCHIVE = ROOT / "daily.zip"
@@ -58,20 +59,9 @@ def verify(stage):
                 if columns(clean) != columns(restored):
                     raise ValueError("Yedek şeması eksik veya geçersiz.")
     with closing(db.connect(path)) as con:
-        if con.execute("PRAGMA foreign_key_check").fetchone():
-            raise ValueError("Bağlantılı kayıtlar bozuk.")
-        if not con.execute("SELECT 1 FROM users WHERE active=1 AND role='owner'").fetchone():
-            raise ValueError("Etkin sahip hesabı yok.")
-        for table in ("users", "projects", "tasks", "photos", "skills"):
-            for row in con.execute(f"SELECT id FROM {table}"):
-                if not re.fullmatch(r"[a-zA-Z0-9_-]+", row[0]):
-                    raise ValueError("Kayıt kimliği geçersiz.")
-        for folder, sql in (("photos","SELECT path,thumb_path FROM photos"),
-                            ("signatures","SELECT path FROM signatures")):
-            for row in con.execute(sql):
-                for name in row:
-                    if not re.fullmatch(r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+", name) or not (stage/folder/name).is_file():
-                        raise ValueError("Eksik veya geçersiz medya.")
+        for name in backups.required(con):
+            if not (stage/name).is_file() or not (stage/name).stat().st_size:
+                raise ValueError("Eksik veya boş medya.")
         db.scrub_backup(con)
         db.set_setting(con, "tunnel_autostart", "0")
         db.set_setting(con, "ai_enabled", "0")
@@ -82,14 +72,13 @@ def prepare(archive):
     try:
         with zipfile.ZipFile(archive) as z:
             names = set()
-            budget = min(8*1024**3, shutil.disk_usage(ROOT).free - 32*1024**2)
+            budget = min(backups.LIMIT, shutil.disk_usage(ROOT).free - 32*1024**2)
             for info in z.infolist():
                 name = info.filename
                 budget -= info.file_size
                 if (name in names or budget < 0 or len(names) >= 100000 or
                         stat.S_ISLNK(info.external_attr >> 16) or
-                        (name != "fototakip.db" and not re.fullmatch(
-                            r"(photos|signatures|backgrounds)/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+", name))):
+                        (name != "fototakip.db" and not backups.MEDIA.fullmatch(name))):
                     raise ValueError("Yedek içeriği veya boyutu geçersiz.")
                 names.add(name)
                 target = stage / name
@@ -107,20 +96,41 @@ def prepare(archive):
 
 def restore():
     global ERROR
+    for orphan in ROOT.iterdir():
+        if re.fullmatch(r"vault-[0-9a-f]{32}|backup-[a-zA-Z0-9_-]{8}", orphan.name) and not orphan.is_symlink():
+            shutil.rmtree(orphan, ignore_errors=True)
+        elif re.fullmatch(r"vault-[0-9a-f]{32}\.job", orphan.name):
+            orphan.unlink(missing_ok=True)
     if not PENDING.exists():
         return
+    stage = None
     try:
         requested = PENDING.read_text()
-        stage = managed(requested) if requested else prepare(ARCHIVE)
+        stage = managed(requested) if requested else local_stage(ARCHIVE)
         if requested:
             verify(stage)
         old = active()
         if old != stage:
-            (ROOT / "previous").write_text(old.name if old != ROOT else "original")
+            previous = ROOT / "previous"
+            keep = False
+            database = old / "fototakip.db"
+            if database.exists() and not db.is_empty(str(database)):
+                try:
+                    write_copy(old, ROOT/"recovery.zip")
+                except backups.IncompleteMedia:
+                    # Eksik medya yüzünden kurtarmayı engelleme. Eski veriyi silme.
+                    keep = True
+                    ERROR = "Kurtarma kopyası doğrulanamadı. Önceki veri klasörü korundu."
+            if keep:
+                previous.unlink(missing_ok=True)
+            else:
+                previous.write_text(old.name if old != ROOT else "original")
             tmp = ROOT / "current.tmp"
             tmp.write_text(stage.name)
             tmp.replace(ROOT / "current")
     except Exception:
+        if stage and stage != active():
+            shutil.rmtree(stage, ignore_errors=True)
         ERROR = "Geri yükleme başarısız. Önceki veriler korunuyor."
     finally:
         PENDING.unlink(missing_ok=True)
@@ -169,45 +179,119 @@ def import_zip(req):
     return {"ok": True}
 
 
+def vault(source, target, seal):
+    """Android Keystore işini tek kullanımlık uygulama içi dizinde yürüt."""
+    job = ROOT / ("vault-" + uuid.uuid4().hex)
+    job.mkdir(mode=0o700)
+    try:
+        os.link(source, job/"input")
+        if seal:
+            (job/"seal").touch()
+        (job/"start").touch()
+        (job/"start").replace(job.with_suffix(".job"))
+        started = time.monotonic()
+        deadline = started + 1800
+        while not (job/"ok").exists():
+            if not (job/"output").exists() and time.monotonic() - started > 15:
+                raise ValueError("Android şifreleme servisi yanıt vermedi.")
+            if (job/"failed").exists() or time.monotonic() > deadline:
+                raise ValueError("Cihaz anahtarıyla doğrulama başarısız.")
+            time.sleep(0.1)
+        (job/"output").replace(target)
+    finally:
+        job.with_suffix(".job").unlink(missing_ok=True)
+        shutil.rmtree(job, ignore_errors=True)
+
+
+def local_stage(path):
+    with path.open("rb") as f:
+        encrypted = f.read(4) == b"FTL1"
+    if not encrypted:
+        return prepare(path)  # 1.2 ve önceki ZIP kopyaları
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix="backup-") as folder:
+        plain = Path(folder)/"plain.zip"
+        vault(path, plain, False)
+        return prepare(plain)
+
+
+def history():
+    return sorted((p for p in ROOT.glob("daily-????-??-??.zip")
+                   if re.fullmatch(r"daily-\d{4}-\d{2}-\d{2}\.zip", p.name) and p.is_file()
+                   and not p.is_symlink()), reverse=True)
+
+
+def write_copy(data, destination):
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix="backup-") as folder:
+        target = Path(folder)/"plain.zip"
+        with closing(db.connect(str(data/"fototakip.db"))) as con:
+            backups.create(con, data, target)
+        if os.environ.get("FT_VAULT") == "1":
+            sealed = Path(folder)/"sealed"
+            vault(target, sealed, True)
+            target = sealed
+        if destination == ARCHIVE and ARCHIVE.exists():
+            stamp = date.fromtimestamp(ARCHIVE.stat().st_mtime)
+            if stamp != date.today():
+                previous = ROOT / f"daily-{stamp}.zip"
+                link = Path(folder)/"old"
+                with ARCHIVE.open("rb") as f:
+                    legacy = f.read(4) != b"FTL1"
+                if legacy and os.environ.get("FT_VAULT") == "1":
+                    vault(ARCHIVE, link, True)
+                else:
+                    os.link(ARCHIVE, link)
+                os.utime(link, ns=(ARCHIVE.stat().st_atime_ns, ARCHIVE.stat().st_mtime_ns))
+                link.replace(previous)
+        target.replace(destination)
+    if destination == ARCHIVE:
+        for old in history()[6:]:
+            old.unlink(missing_ok=True)
+
+
 def snapshot(cfg):
     global ERROR
-    with LOCK, closing(db.connect(cfg.db_path)) as con:
+    with LOCK:
         if PENDING.exists():
-            return
-        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
-            target = Path(folder) / "daily.zip"
-            with db.WRITE_LOCK:
-                with closing(sqlite3.connect(str(Path(folder) / "fototakip.db"))) as dst:
-                    con.backup(dst)
-                    db.scrub_backup(dst)
-                with zipfile.ZipFile(target, "w") as out:
-                    out.write(Path(folder) / "fototakip.db", "fototakip.db")
-                    for sub in ("photos", "signatures", "backgrounds"):
-                        for f in (Path(cfg.data_dir) / sub).glob("*"):
-                            if f.is_file() and not f.is_symlink():
-                                out.write(f, sub + "/" + f.name)
-            with zipfile.ZipFile(target) as z:
-                if z.testzip():
-                    raise ValueError("Yedek doğrulanamadı")
-            target.replace(ARCHIVE)
-            ERROR = ""
+            raise ValueError("Geri yükleme bekliyor.")
+        try:
+            write_copy(Path(cfg.data_dir), ARCHIVE)
+        except Exception:
+            ERROR = "Yedek doğrulanamadı. Medyayı, boş alanı ve cihaz anahtarını kontrol edin."
+            raise
+        ERROR = ""
+
+
+def scheduled(cfg):
+    try:
+        snapshot(cfg)
+    except Exception:
+        # snapshot hatayı durum ekranına kaydeder.
+        return
 
 
 def daily(cfg):
-    global ERROR
     while True:
-        try:
-            if (ROOT / "auto").exists() and (not ARCHIVE.exists() or
-                    date.fromtimestamp(ARCHIVE.stat().st_mtime) < date.today()):
-                snapshot(cfg)
-        except Exception:
-            ERROR = "Yedek alınamadı. Boş alanı kontrol edin."
+        if (ROOT / "auto").exists() and (not ARCHIVE.exists() or
+                date.fromtimestamp(ARCHIVE.stat().st_mtime) < date.today()):
+            scheduled(cfg)
         time.sleep(900)
 
 
+def choices():
+    return {p.name: p for p in [ARCHIVE, ROOT/"recovery.zip", *history()] if p.is_file() and not p.is_symlink()}
+
+
 def state():
-    return {"enabled": (ROOT / "auto").exists(), "pending": PENDING.exists(), "error": ERROR,
-            "stamp": int(ARCHIVE.stat().st_mtime) if ARCHIVE.exists() else None}
+    copies = []
+    for name, path in choices().items():
+        try:
+            with path.open("rb") as f:
+                encrypted = f.read(4) == b"FTL1"
+            copies.append({"id": name, "stamp": int(path.stat().st_mtime), "encrypted": encrypted})
+        except FileNotFoundError:
+            continue
+    return {"enabled": (ROOT/"auto").exists(), "pending": PENDING.exists(), "error": ERROR,
+            "copies": copies, "stamp": int(ARCHIVE.stat().st_mtime) if ARCHIVE.exists() else None}
 
 
 @api.route("POST", "/api/admin/device-backup")
@@ -215,23 +299,33 @@ def manage(req):
     api.need_owner(req)
     if not getattr(req.h, "device", False):
         raise api.ApiError(403, "device", "Yalnızca sunucu telefonundan yönetilebilir.")
-    action = req.json().get("action")
+    body = req.json()
+    action = body.get("action")
     if action == "save":
         try:
             snapshot(req.cfg)
-        except (OSError, sqlite3.Error, ValueError):
-            raise api.ApiError(409, "storage", "Yedek alınamadı. Boş alanı kontrol edin.")
+        except (OSError, sqlite3.Error, ValueError, zipfile.BadZipFile):
+            raise api.ApiError(409, "storage", ERROR or "Yedek alınamadı. Bekleyen işlemleri kontrol edin.")
     else:
         with LOCK:
             flag = ROOT / "auto"
             if action == "enable":
                 flag.touch()
-                threading.Thread(target=snapshot, args=(req.cfg,), daemon=True).start()
+                threading.Thread(target=scheduled, args=(req.cfg,), daemon=True).start()
             elif action == "disable":
                 flag.unlink(missing_ok=True)
-            elif action == "restore" and ARCHIVE.exists():
-                if not PENDING.exists():
-                    PENDING.touch()
+            elif action == "restore" and not PENDING.exists():
+                name = body.get("copy", ARCHIVE.name)
+                source = choices().get(name) if isinstance(name, str) else None
+                if not source:
+                    raise api.ApiError(404, "missing", "Yedek bulunamadı.")
+                try:
+                    stage = local_stage(source)
+                    tmp = ROOT/"restore.tmp"
+                    tmp.write_text(stage.name)
+                    tmp.replace(PENDING)
+                except (OSError, sqlite3.Error, ValueError, zipfile.BadZipFile):
+                    raise api.ApiError(409, "invalid", "Yedek açılamadı. Başka bir tarih seçin veya boş alanı kontrol edin.")
             elif action == "cancel":
                 if PENDING.exists() and PENDING.read_text():
                     stage = managed(PENDING.read_text())

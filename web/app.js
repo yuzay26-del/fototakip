@@ -1439,17 +1439,22 @@ function renderIntegrations() { const box = $('#integ'); if (box) { const kept =
 function deviceBackup(d) {
   if (!d) return '';
   const button = (action, label) => `<button class="btn" data-act="deviceBackup" data-action="${action}">${label}</button>`;
+  const copies = d.copies || (d.stamp ? [{id:'daily.zip', stamp:d.stamp}] : []);
+  const label = c => c.id === 'recovery.zip' ? 'Geri yükleme öncesi' : c.id === 'daily.zip' ? 'Son günlük' : 'Geçmiş';
   return `<section class="stack"><h4>Yedekler</h4>
     <a class="mi" href="/drive-backup">${ic('upload')}<span><b>Google Drive’a şifreli yedekle</b><small>Google Drive’da hesabı ve klasörü seç</small></span>${ic('chevron','s')}</a>
     <a class="mi" href="/import-backup">${ic('upload')}<span><b>Yedeği geri yükle</b><small>Drive veya telefondan FTK ya da ZIP seç</small></span>${ic('chevron','s')}</a>
     <a class="mi" href="/service-options">${ic('shield')}<span><b>Sunucu ayarları</b><small>Otomatik başlatma, güç ve durdurma</small></span>${ic('chevron','s')}</a>
     <h4>Telefonda günlük yedek</h4>
     <span>${d.stamp ? 'Son yedek · ' + new Date(d.stamp * 1000).toLocaleString('tr-TR') : 'Henüz yedek yok'}</span>
-    <small>Uygulama çalışırken son günlük kopya saklanır. Uygulama silinirse bu kopya da silinir. Ayrı bir kopya için Yedek indir’i kullan.</small>
+    <small>Son 7 yedekleme günü ve son geri yükleme öncesi kurtarma kopyası bu telefonda tutulur. Uygulamayı kaldırırsan yerel kopyalar silinir. Ayrıca Drive’a yedekle.</small>
     ${d.error ? `<strong>${esc(d.error)}</strong>` : ''}
     ${d.pending ? 'Sunucu ayarlarından sunucuyu durdur ve uygulamayı yeniden aç.' + button('cancel', 'Geri yüklemeyi iptal et') :
       `<div class="bar">${button(d.enabled ? 'disable' : 'enable', d.enabled ? 'Günlük yedeği kapat' : 'Günlük yedeği aç')}
-      ${button('save', 'Şimdi yedekle')}${d.stamp ? button('restore', 'Geri yükle') : ''}</div>`}
+      ${button('save', 'Şimdi yedekle')}</div>
+      ${copies.length ? `<label class="field"><span>Geri yüklenecek kopya</span><select class="select" id="backup-copy">
+      ${copies.map(c => `<option value="${esc(c.id)}">${label(c)} · ${dateTime(c.stamp * 1000)} · ${c.encrypted ? 'Şifreli' : 'ZIP'}</option>`).join('')}
+      </select></label>${button('restore','Seçilen kopyayı geri yükle')}` : ''}`}
   </section>`;
 }
 function viewIntegrations() {
@@ -2119,10 +2124,11 @@ const acts = {
   },
   deviceBackup: async a => {
     const action = a.dataset.action;
-    if (action === 'restore' && !confirm('Son yedekten sonraki değişiklikler görünmeyecek. Oturumlar kapanacak ve tünel anahtarları yeniden girilecek. Geri yükleme planlansın mı?')) return;
+    const copy = $('#backup-copy')?.value;
+    if (action === 'restore' && !confirm('Seçilen kopya mevcut kayıtların yerini alacak. Oturumlar kapanacak. Önce ayrı bir Drive yedeği almanız önerilir. Devam edilsin mi?')) return;
     a.disabled = true;
     try {
-      S.integ.device_backup = await api('POST', '/api/admin/device-backup', {action});
+      S.integ.device_backup = await api('POST', '/api/admin/device-backup', {action, copy});
       renderIntegrations();
     } catch (e) { a.disabled = false; fail(e); }
   },

@@ -2,6 +2,11 @@
 
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
+## 1.3.0 uygulama durumu
+
+- **42** Günlük ve dışa aktarılan ZIP arşivlerinde kayıtların işaret ettiği dosyalar, boyutlar, SQLite bütünlüğü ve arşiv CRC değerleri denetleniyor. Bu kontroller fotoğrafların görsel kalitesini veya tüm bozulma türlerini saptamaz.
+- Android’de yedi yedekleme günü, tarih seçimi, geri yükleme öncesi kurtarma ve cihaz anahtarıyla şifreleme eklendi. Otomatik Drive yüklemesi, ayarlanabilir saklama süresi ve harici klasöre zamanlanmış kopyalama açık.
+
 ## 1.2.0 uygulama durumu
 
 - **49** Çöp kutusu var. Silinen iş hiçbir listede, aramada ya da canlı olay akışında görünmez. İş silme hakkı olan yönetici Yönetim → Sistem → Çöp kutusu bölümünden işi geri alır. Silme bildiriminde "Geri al" düğmesi de var. Saklama süresi (7, 14, 30, 60 ya da 90 gün, varsayılan 30) dolunca iş fotoğrafları ve imzasıyla birlikte kendiliğinden kalıcı silinir. Kalıcı silmeyi ve süreyi yalnızca sahip yönetir. Silme ve geri alma iş geçmişine yazılır. Çöpte işi olan müşteri silinemez.

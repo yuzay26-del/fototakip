@@ -35,7 +35,12 @@ public class Main extends Activity {
   new Thread(()->{
    try{
     File ready=new File(data,"ready");
-    for(int i=0;i<600;i++){
+    for(int i=0;i<18000;i++){
+     if(isDestroyed())return;
+     if(i==600){
+      if(!new File(data,"restore").exists() && !ready.exists())break;
+      runOnUiThread(()->status.setText("Yedek doğrulanıyor ve kurtarma kopyası hazırlanıyor…"));
+     }
      Thread.sleep(100);
      if(ServerService.started && new File(data,"error").exists()){
       String line,last="";
@@ -263,7 +268,8 @@ public class Main extends Activity {
     runOnUiThread(()->{
      wait.dismiss();
      web.clearCache(true);
-     WebStorage.getInstance().deleteAllData();
+     // IndexedDB'deki bekleyen fotoğrafları silme.
+     web.evaluateJavascript("navigator.serviceWorker?.controller?.postMessage('clear-private')",null);
      CookieManager.getInstance().removeAllCookies(null);
      new AlertDialog.Builder(this).setMessage("Yedek doğrulandı. Sunucuyu durdurup FotoTakip’i yeniden açın. Yedekteki hesapla giriş yapın.")
       .setCancelable(false).setPositiveButton("Durdur",(d,k)->stopServer()).show();
