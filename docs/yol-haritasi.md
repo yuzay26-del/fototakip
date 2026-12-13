@@ -1,5 +1,10 @@
 # FotoTakip geliştirme yol haritası
 
+## 1.7.0 uygulama durumu
+
+- **31** Müşteri profilinde şube, bina, blok ve bölümler hiyerarşik olarak yönetilir. İşe isteğe bağlı lokasyon atanır. Adı iş kartında, ayrıntısında, aramada ve müşteri takip sayfasında yer alır. Harita lokasyonun koordinatı yoksa müşteri konumunu kullanır. Madde kapsamında açık iş kalmadı.
+- **33** Tamamlanan işin takip bağlantısı üzerinden hizmet, personel, zamanında teslim ve genel deneyim puanlanır, isteğe bağlı yorum eklenir. Değerlendirme bağlantı süresi içinde güncellenebilir. Düşük puanlar sorumlunun üstlerine duyuru olarak gider. Sonuçlar iş ayrıntısında, müşteri profili ortalamasında ve yönetim panelinde görünür. Madde kapsamında açık iş kalmadı.
+
 ## 1.6.0 uygulama durumu
 
 - **32** İş ayrıntısından 1, 7 veya 30 günlük müşteri takip bağlantısı oluşturulur, görüntülenme bilgileri izlenir ve bağlantı iptal edilebilir. Müşteri uygulama kurmadan açıklamayı, durumu, planlanan teslimi, izinli fotoğrafları ve imzalı tamamlanan işin yazdırılabilir teslim özetini açar.

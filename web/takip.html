@@ -30,6 +30,14 @@ dd { margin: 3px 0 0; font-weight: 600; }
 .photo-error { color: var(--muted); }
 a { display: inline-flex; align-items: center; min-height: 44px; margin-top: 16px; padding: 6px 12px; color: var(--accent); border: 1px solid var(--line); border-radius: 10px; font-weight: 700; }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#rating-form { margin-top: 20px; padding-top: 4px; border-top: 1px solid var(--line); }
+#rating-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+#rating-form label { display: grid; gap: 4px; min-width: 0; }
+#rating-form :is(select, textarea, button) { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 44px; }
+#rating-form :is(select, textarea, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#rating-form label[for="rating-comment"] { margin: 12px 0; }
+#rating-comment { width: 100%; resize: vertical; }
+#rating-save { color: var(--accent); font-weight: 700; }
 .print-only { display: none; }
 @media print {
   :root { color-scheme: light; --bg: white; --surface: white; --ink: black; --muted: #333; --accent: black; --line: #bbb; }
@@ -47,6 +55,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     <h1 id="title"></h1>
     <dl class="facts">
       <div><dt>Müşteri / saha</dt><dd id="customer"></dd></div>
+      <div id="location" hidden><dt>Lokasyon</dt><dd id="location-name"></dd></div>
       <div><dt>Durum</dt><dd id="status" class="status"></dd></div>
       <div><dt>Planlanan teslim</dt><dd id="due"></dd></div>
     </dl>
@@ -60,6 +69,15 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
       <p class="photo-error" role="status" hidden>Bazı fotoğraflar yüklenemedi. Sayfayı yenileyin.</p>
     </section>
     <a id="delivery" class="no-print" hidden>Teslim belgesi (PDF / Yazdır)</a>
+    <form id="rating-form" class="no-print" hidden>
+      <h2>İşi değerlendir</h2>
+      <div id="rating-fields"></div>
+      <label for="rating-comment">Yorum (isteğe bağlı)
+        <textarea id="rating-comment" name="comment" rows="3" maxlength="1000"></textarea>
+      </label>
+      <button id="rating-save" type="submit">Puanı gönder</button>
+      <p id="rating-message" role="status"></p>
+    </form>
   </article>
 </main>
 <script src="/takip.js"></script>

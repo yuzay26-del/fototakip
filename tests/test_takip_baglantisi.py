@@ -242,7 +242,8 @@ class TakipMigrationTest(unittest.TestCase):
             with closing(db.connect(path)) as con:
                 task = tuple(con.execute("SELECT id, title, version FROM tasks WHERE no=141").fetchone())
                 audit.record(con, None, "tunnel_started")
-            db.init(path)
+            with mock.patch.object(db, "SCHEMA_VERSION", 9):
+                db.init(path)
             with closing(db.connect(path)) as con:
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 9)
                 self.assertEqual(tuple(con.execute("SELECT id, title, version, public_note FROM tasks WHERE no=141").fetchone()),

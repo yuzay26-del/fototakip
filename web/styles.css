@@ -400,8 +400,19 @@ section.customer-profile { align-content: start; padding-bottom: 20px; }
 .customer-profile-tabs button { padding: 4px 8px; }
 .customer-profile-tabs svg { flex: none; }
 @media (min-width: 600px) {
-  .customer-profile-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.65fr); }
+  .customer-profile-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.6fr); }
 }
+.modal form.location-form { padding: 12px; }
+.location-form h4 { margin: 0; }
+.location-form .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.location-row { margin-inline-start: calc(var(--depth) * 9px); overflow-wrap: anywhere; }
+.location-row .bar { flex-wrap: wrap; }
+.location-popup .btn { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.rating-scores { margin: 0; }
+.rating-scores dd { margin: 0; font-weight: 650; }
+.rating-comment, .location-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-location { display: flex; align-items: flex-start; gap: 4px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.job-location svg { flex: none; }
 .fgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .fgrid .full { grid-column: 1 / -1; }
 

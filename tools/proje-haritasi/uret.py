@@ -131,14 +131,14 @@ def build(R, raw):
      'ui.login': ('Giriş ekranı', 'Kullanıcı adı ve parola. Hiç hesap yoksa ilk kurulum formu: kurulum kodu + ilk yönetici.', 'showLogin'),
      'ui.shell': ('Uygulama kabuğu', 'Tüm veriyi /api/bootstrap ile yükler, canlı olayları dinler, değişince yeniden yükler.', 'reload'),
      'ui.board': ('Pano · liste · takvim', 'Kanban sürükle-bırak, mobilde kaydırma, arama, havuz ve Üstlen.', 'viewBoard'),
-     'ui.sheet': ('İş ayrıntısı', 'Fotoğraf, işaretleme, önce/sonra, kontrol listesi, yorum, imza, onay ve takip bağlantısı.', 'renderSheet'),
+     'ui.sheet': ('İş ayrıntısı', 'Fotoğraf, kontrol listesi, yorum, imza, onay, iş lokasyonu, takip bağlantısı ve değerlendirmeler.', 'renderSheet'),
      'ui.camera': ('Kamera', 'Fotoğraftan iş açar; en yakın müşteriyi konumdan seçer.', 'viewCamera'),
      'ui.queue': ('Çevrimdışı kuyruk', 'IndexedDB. Bağlantı yokken fotoğrafları tutar, gelince sırayla yükler.', 'flushQueue'),
      'ui.gallery': ('Galeri', 'Fotoğraflar türe göre süzülür.', 'viewGallery'),
-     'ui.map': ('Harita', 'Leaflet + OSM: müşteri pinleri, mavi nokta, fotoğraf katmanı, haritadan müşteri ekleme.', 'renderMapView'),
+     'ui.map': ('Harita', 'Leaflet + OSM: müşteri ve iş lokasyonu pinleri, mavi nokta, fotoğraf katmanı, haritadan müşteri ekleme.', 'renderMapView'),
      'ui.report': ('Rapor', 'Önce/sonra çiftleri ve imzalarla müşteri teslim belgesi.', 'viewReport'),
      'ui.profile': ('Profil', 'Kişisel bilgiler, 5 stil seçici, parola, çevrimdışı test modu, çıkış.', 'viewProfile'),
-     'ui.admin': ('Yönetim paneli', 'Müşteriler, ekip ağacı (rol, lider, yetenek, açık/pasif), yetenekler, sistem: otomasyon, yedek, tünel, DNS, AI.', 'viewAdmin'),
+     'ui.admin': ('Yönetim paneli', 'Müşteriler ve lokasyonlar, ekip, yetenekler, düşük memnuniyet puanları ve sistem ayarları.', 'viewAdmin'),
      'ui.sw': ('Service worker', 'sw.js: uygulama kabuğu, son veri ve harita karoları önbelleği.', None),
     }
     js = (R/'web/app.js').read_text(encoding='utf-8').split('\n')
@@ -148,7 +148,7 @@ def build(R, raw):
             if re.search(rf'\bfunction {name}\(|\b{name}:\s', l): return i
     for k, (lab, d, fn) in UI.items():
         N(k, 1, 'ui', lab, d, 'web/sw.js' if k == 'ui.sw' else 'web/app.js', jsline(fn) if k != 'ui.sw' else 1)
-    N('ui.track', 1, 'ui', 'Müşteri takip sayfası', 'Süreli bağlantıyla işin müşteriye açık alanları, izinli fotoğraflar ve teslim özeti.', 'web/takip.html', 1)
+    N('ui.track', 1, 'ui', 'Müşteri takip sayfası', 'Süreli bağlantıyla işin müşteriye açık alanları, fotoğraflar, teslim özeti ve değerlendirme.', 'web/takip.html', 1)
 
     # katman 2: API
     def rid(m, p): return 'api.' + m + ' ' + re.sub(r'\(\?P<(\w+)>[^)]*\)', r'{\1}', p)
@@ -181,6 +181,8 @@ def build(R, raw):
     TDESC = {'users': 'Kişiler ve roller', 'sessions': 'Oturum anahtarları', 'projects': 'Müşteriler / sahalar, konum ve adres kaynağı', 'tasks': 'İşler, durum, sürüm', 'photos': 'Fotoğraf kaydı: konum, doğruluk, adres', 'task_photos': 'İş ↔ fotoğraf, tür', 'annotations': 'Fotoğraf üzerindeki işaretler', 'comments': 'Yorumlar', 'checklist': 'Kontrol maddeleri, kanıt fotoğrafı', 'activity': 'Etkinlik geçmişi', 'signatures': 'Müşteri imzaları', 'settings': 'Otomasyon, sayaç, AI ve tünel ayarları', 'skills': 'Yetenek kataloğu: ad, simge, renk', 'user_skills': 'Kişi ↔ yetenek', 'geocode_cache': 'Adres önbelleği (~11 m hücre)', 'ai_reviews': 'AI gözlemleri (fotoğraf başına önbellek)'}
     dbpy = (R/'fototakip/db.py').read_text(encoding='utf-8').split('\n')
     TDESC['share_links'] = 'Süreli müşteri bağlantıları: token özeti, iptal ve görüntülenmeler'
+    TDESC['locations'] = 'Müşterinin şube, bina, blok ve bölümleri ile adres ve koordinatları'
+    TDESC['satisfaction'] = 'Takip bağlantısı başına dört puan ve isteğe bağlı müşteri yorumu'
     for t in raw['tables']:
         ln = next((i for i, l in enumerate(dbpy, 1) if f'CREATE TABLE {t}' in l), None)
         N('tbl.' + t, 4, 'table', t, TDESC.get(t, ''), 'fototakip/db.py', ln)
@@ -208,6 +210,7 @@ def build(R, raw):
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
            'item': 'ui.board', 'taskRight': 'ui.admin',
            'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'loadCustomerProfile': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
+           'loadLowRatings': 'ui.admin', 'loadCustomerLocations': 'ui.admin', 'location': 'ui.admin', 'custLocationDelete': 'ui.admin',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
            'loadTaskShares': 'ui.sheet', 'createTaskShare': 'ui.sheet', 'revokeTaskShare': 'ui.sheet', 'saveShareNote': 'ui.sheet',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
@@ -236,6 +239,7 @@ def build(R, raw):
     for ui in ('ui.sheet', 'ui.report'): E(ui, f_sig, 'call', '<img src>')
     E('ui.admin', route_by[('GET', '/api/backup')], 'call', 'Yedek indir bağlantısı')
     E('ui.track', route_by[('POST', '/api/takip')], 'call', 'Takip bağlantısı')
+    E('ui.track', route_by[('POST', '/api/takip/puan')], 'call', 'Değerlendirmeyi kaydet')
     E('ui.track', route_by[('GET', '/api/takip/foto/{x}')], 'call', 'Kısa ömürlü fotoğraf adresi')
     E('ui.shell', 'api.events', 'call', 'EventSource')
     E('api.events', 'ui.shell', 'event', 'değişiklik → yeniden yükle')

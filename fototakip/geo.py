@@ -147,7 +147,8 @@ class Geocoder:
                 con.execute("UPDATE photos SET address = ? WHERE id = ?", (address, photo_id))
                 projects = con.execute(
                     "SELECT DISTINCT p.* FROM projects p JOIN tasks t ON t.project_id = p.id "
-                    "JOIN task_photos tp ON tp.task_id = t.id WHERE tp.photo_id = ?", (photo_id,)).fetchall()
+                    "JOIN task_photos tp ON tp.task_id = t.id LEFT JOIN locations l ON l.id=t.location_id "
+                    "WHERE tp.photo_id=? AND l.lat IS NULL", (photo_id,)).fetchall()
                 for p in projects:
                     near = p["lat"] is None or distance_m(p["lat"], p["lng"], ph["lat"], ph["lng"]) <= SAME_PLACE_METERS * 2
                     if not p["address"] and near:

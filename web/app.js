@@ -12,7 +12,7 @@ const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz'
 const fmtDate = s => { const [y, m, d] = s.split('-').map(Number); return `${d} ${MONTHS[m - 1].slice(0, 3)}`; };
 const fmtTime = iso => { const t = new Date(iso); if (isNaN(t)) return '—'; return `${t.getDate()} ${MONTHS[t.getMonth()].slice(0, 3)} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
 const fmtGps = p => p && p.lat != null ? `${p.lat.toFixed(5)}° · ${p.lng.toFixed(5)}°` : 'Konum yok';
-const GPS_SRC = { exif: 'EXIF', device: 'Cihaz', project: 'Proje adresi', none: '' };
+const GPS_SRC = { exif: 'EXIF', device: 'Cihaz', project: 'İş konumu', none: '' };
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 864e5);
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
@@ -173,7 +173,7 @@ const initials = s => (String(s || '?').trim().split(/\s+/).filter(Boolean).map(
 /* ---------- durum ---------- */
 const now0 = new Date();
 const S = {
-  me: null, users: [], projects: [], allProjects: [], skills: [], tasks: [], photos: {}, settings: { auto_rule: true }, needsSetup: false, loaded: false,
+  me: null, users: [], projects: [], allProjects: [], locations: [], skills: [], tasks: [], photos: {}, settings: { auto_rule: true }, needsSetup: false, loaded: false,
   view: 'board', boardMode: 'kanban', mcol: 'progress', quick: '', project: 'all', q: '', searchIds: null,
   open: null, active: null, annot: false, draftPin: null, galType: 'all', mapPick: null, repProj: null,
   cal: { y: now0.getFullYear(), m: now0.getMonth() }, theme: store.get('ft-style') || 'auto',
@@ -186,6 +186,7 @@ const S = {
 const user = id => S.users.find(u => u.id === id);
 const nameOf = id => id === 'sys' ? 'Sistem' : user(id)?.name ?? '—';
 const proj = id => S.allProjects.find(p => p.id === id);
+const locationsOf = pid => S.locations.filter(l => l.project_id === pid);
 const task = id => S.tasks.find(t => t.id === id);
 const skill = id => S.skills.find(s => s.id === id);
 const thumb = pid => `/files/${pid}?s=t`;
@@ -222,6 +223,36 @@ const dueCls = t => t.status === 'done' ? '' : isLate(t) ? 'late' : t.due === to
 const av = id => { const u = user(id); return u ? `<span class="avatar" title="${esc(u.name)}">${esc(u.short)}</span>` : '<span class="avatar none" title="Atanmamış">?</span>'; };
 const offline = () => S.forceOffline || !navigator.onLine;
 const visibleTasks = () => S.tasks.filter(t => (S.project === 'all' || t.project_id === S.project) && (!S.searchIds || S.searchIds.has(t.id)));
+const SCORE_LABELS = {service: 'Hizmet', staff: 'Personel', timeliness: 'Zamanında teslim', overall: 'Genel deneyim'};
+const scoreText = score => score.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' / 5';
+const taskSite = (t, p = proj(t.project_id)) => [p?.client || p?.short, t.location_name].filter(Boolean).join(' · ');
+
+function locationTree(locations, excluded) {
+  const children = new Map();
+  for (const l of [...locations].sort((a, b) => a.name.localeCompare(b.name, 'tr'))) {
+    if (l.id === excluded) continue;
+    if (!children.has(l.parent_id)) children.set(l.parent_id, []);
+    children.get(l.parent_id).push(l);
+  }
+  const rows = [], pending = (children.get(null) || []).map(l => [l, 0]).reverse();
+  while (pending.length) {
+    const [l, depth] = pending.pop();
+    rows.push([l, depth]);
+    for (const child of [...(children.get(l.id) || [])].reverse()) pending.push([child, depth + 1]);
+  }
+  return rows;
+}
+
+function locationOptions(locations, selected, emptyLabel = 'Belirtilmedi', excluded = null) {
+  return `<option value="">${emptyLabel}</option>` + locationTree(locations, excluded).map(([l, depth]) =>
+    `<option value="${esc(l.id)}"${l.id === selected ? ' selected' : ''}>${'— '.repeat(Math.min(depth, 6))}${esc(l.name)} · ${l.kind}</option>`).join('');
+}
+
+function jobLocationSelect(pid, selected, action, id) {
+  const locations = locationsOf(pid);
+  return `<label class="field" ${locations.length ? '' : 'hidden'}><span>${ic('pin', 'xs')}Lokasyon</span>
+    <select id="${id}" class="select" data-change="${action}">${locationOptions(locations, selected)}</select></label>`;
+}
 
 /* ---------- ağ ---------- */
 class ApiErr extends Error { constructor(msg, status, code) { super(msg); this.status = status; this.code = code; } }
@@ -261,17 +292,19 @@ async function reload() {
   const epoch = authEpoch;
   const d = await api('GET', '/api/bootstrap');
   if (epoch !== authEpoch) return;
-  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.trash = null; S.audit = null; }
+  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.trash = null; S.audit = null; S.lowRatings = null; S.lowRatingsError = ''; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
-    tasks: d.tasks, photos: d.photos, settings: d.settings, loaded: true });
+    tasks: d.tasks, photos: d.photos, locations: d.locations || [], settings: d.settings, loaded: true });
   syncMail();
   if (d.me.theme && d.me.theme !== S.theme) { S.theme = d.me.theme; store.set('ft-style', S.theme); applyTheme(); }
   if (!S.cam.project || !proj(S.cam.project)) S.cam.project = S.projects[0]?.id ?? null;
+  if (!locationsOf(S.cam.project).some(l => l.id === S.cam.location)) S.cam.location = null;
   if (!S.mapPick || !proj(S.mapPick)) S.mapPick = S.projects[0]?.id ?? null;
   if (!S.repProj || !proj(S.repProj)) S.repProj = S.projects[0]?.id ?? null;
   if (S.open && !task(S.open)) S.open = null;
   render();
   if (S.view === 'admin' && S.admTab === 'system') { if (S.trash) loadTrash(); if (S.audit) loadAudit(); }
+  if (S.view === 'admin' && S.admTab === 'satisfaction') loadLowRatings();
 }
 let reloadTimer = null;
 const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => reload().catch(() => {}), 350); };
@@ -314,7 +347,12 @@ async function uploadGroup(files, params) {
   for (let i = 0; i < files.length; i++) {
     const qp = new URLSearchParams({ type: params.type, account: params.account });
     if (taskId) qp.set('task_id', taskId);
-    else { qp.set('new_task', '1'); qp.set('project_id', params.project_id); if (params.title) qp.set('title', params.title); }
+    else {
+      qp.set('new_task', '1');
+      qp.set('project_id', params.project_id);
+      if (params.title) qp.set('title', params.title);
+      if (params.location_id) qp.set('location_id', params.location_id);
+    }
     if (params.lat != null) { qp.set('lat', params.lat); qp.set('lng', params.lng); if (params.acc != null) qp.set('acc', params.acc); }
     try {
       const r = await api('POST', '/api/photos?' + qp, files[i]);
@@ -529,6 +567,7 @@ function noticeBoard() {
         ${incoming && !opened ? '<span class="pill">Yeni</span>' : ''}</div>
         <small>${incoming ? esc(n.name)+' · ' : ''}${dateTime(n.due*1000)}</small>
         ${opened ? `<p>${esc(n.message)}</p>` : btn('open','Duyuruyu aç')}
+        ${opened && n.task_id ? `<button class="btn" data-act="open" data-id="${esc(n.task_id)}">İşi aç</button>` : ''}
         ${incoming ? (n.require_ack && opened ? (n.confirmed ? '<b>Onayladınız</b>' : btn('confirm','Okudum ve anladım')) : '') :
           `<details><summary>${n.people.length} alıcı${n.pending ? '' : ' · '+n.people.filter(p=>p.opened).length+' okudu'}</summary>
           ${n.people.map(p=>`<div class="set-row">${esc(targets[p.user_id])}<small>${p.confirmed?'Onayladı':p.opened?'Okudu':p.delivered?'İletildi':'Bekliyor'}</small></div>`).join('')}</details>
@@ -713,7 +752,7 @@ async function duplicateJob(subtask) {
   const title = await taskDialog(subtask?'Alt görev':'Aynı müşteriye yeni iş','Başlık',
     `<textarea required maxlength="160" class="input">${subtask?'':esc(t.title)}</textarea>`, 'Oluştur');
   if (!title) return;
-  const r = await run(()=>api('POST','/api/tasks',{source:t.id,subtask,title,project_id:t.project_id}));
+  const r = await run(()=>api('POST','/api/tasks',{source:t.id,subtask,title,project_id:t.project_id,location_id:t.location_id}));
   if (r) acts.open({dataset:{id:r.id}});
 }
 function viewBoard() {
@@ -796,7 +835,8 @@ function card(t) {
       ${t.checklist.length ? `<progress class="job-progress" max="${t.checklist.length}" value="${done}" aria-label="Kontrol listesi"></progress>` : ''}
       <div class="card-heading"><h3 class="${t.untitled ? 'untitled' : ''}">${esc(t.title)}</h3>
         <button class="ib" data-act="taskMenu" data-id="${t.id}" aria-label="İş işlemleri: ${esc(t.no_label)}">•••</button></div>
-      <div class="meta">${skillChip(t.skill_id)}<span class="cust">${ic('pin', 'xs')}<span>${esc(p?.client || p?.short || '')}</span></span><span class="due ${dueCls(t)}">${dueLabel(t)}</span>${av(t.assignee_id)}</div>
+      ${t.location_name ? `<div class="job-location">${ic('pin', 'xs')}${esc(t.location_name)}</div>` : ''}
+      <div class="meta">${skillChip(t.skill_id)}<span class="cust">${ic('pin', 'xs')}<span>${esc(p?.client || p?.short)}</span></span><span class="due ${dueCls(t)}">${dueLabel(t)}</span>${av(t.assignee_id)}</div>
     </div></article>`;
 }
 function viewList(ts) {
@@ -804,7 +844,8 @@ function viewList(ts) {
   if (!rows.length) return empty('search', 'Eşleşen iş yok');
   return `<div class="list">${rows.map(t => `<button class="lrow" data-act="open" data-id="${t.id}">
       ${coverPid(t) ? `<img src="${thumb(coverPid(t))}" alt="" loading="lazy">` : `<span class="ph">${ic('image', 's')}</span>`}
-      <span style="min-width:0"><b class="${t.untitled ? 'muted' : ''}">${esc(t.title)}</b><span class="meta">${skillChip(t.skill_id)}<span class="no">${esc(t.no_label)}</span><span class="cust">${esc(proj(t.project_id)?.client || proj(t.project_id)?.short || '')}</span></span></span>
+      <span style="min-width:0"><b class="${t.untitled ? 'muted' : ''}">${esc(t.title)}</b><span class="meta">${skillChip(t.skill_id)}<span class="no">${esc(t.no_label)}</span><span class="cust">${esc(proj(t.project_id)?.client || proj(t.project_id)?.short)}</span></span>
+        ${t.location_name ? `<span class="job-location">${ic('pin', 'xs')}${esc(t.location_name)}</span>` : ''}</span>
       <span class="end">${stPill(t.status)}<span class="due ${dueCls(t)}">${dueLabel(t)}</span></span></button>`).join('')}</div>`;
 }
 function viewCalendar(ts) {
@@ -884,6 +925,7 @@ function viewCamera() {
         <option value="new"${f.target === 'new' ? ' selected' : ''}>Yeni iş</option>
         ${targets.map(t => `<option value="${t.id}"${f.target === t.id ? ' selected' : ''}>${esc(t.no_label)} ${esc(t.title)}</option>`).join('')}</select></label>
       ${f.target === 'new' ? `<label class="field"><span>${ic('building', 'xs')}Müşteri</span><select id="cam-project" class="select" data-change="camProject">${S.projects.map(p => `<option value="${p.id}"${f.project === p.id ? ' selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}</select></label>${camNearLine()}
+        ${jobLocationSelect(f.project, f.location, 'camLocation', 'cam-location')}
         <label class="field"><span>${ic('pen', 'xs')}Başlık</span><input id="cam-title" value="${esc(store.get('camera-'+S.me.id))}" class="input" placeholder="İsteğe bağlı" autocomplete="off" data-keep></label>` : ''}
       <button class="btn primary" data-act="camSubmit" ${n ? '' : 'disabled'}>${ic('upload', 's')}${label}</button>
       ${offline() ? `<div class="note">${ic('cloudoff', 's')}<span>Çevrimdışı: fotoğraflar kuyruğa alınır.</span></div>` : ''}
@@ -906,6 +948,8 @@ const nearestProject = pos => {
   return best;
 };
 const dirUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+const taskPosition = (t, p = proj(t.project_id)) => t.location_lat != null
+  ? { lat: t.location_lat, lng: t.location_lng } : p;
 
 function renderMapView() {
   document.body.classList.add('mapmode');
@@ -951,8 +995,7 @@ function initLeaflet() {
     navigator.permissions.query({ name: 'geolocation' }).then(r => { if (r.state === 'granted') startWatch(false); }).catch(() => {});
   }
 }
-function customerIcon(p) {
-  const open = openTasksOf(p);
+function customerIcon(p, open) {
   const late = open.some(isLate);
   const sel = S.mapDetail && p.id === S.mapPick;
   return L.divIcon({
@@ -965,12 +1008,35 @@ function updateMapLayers() {
   const q = (S.mapQ || '').trim().toLocaleLowerCase('tr');
   const match = p => !q || [p.client, p.name, p.short, p.address].some(x => (x || '').toLocaleLowerCase('tr').includes(q));
   M.customers.clearLayers();
-  const shown = located().filter(p => match(p) && (!S.mapLayers.openOnly || openTasksOf(p).length));
-  shown.forEach(p => {
-    const m = L.marker([p.lat, p.lng], { icon: customerIcon(p), keyboard: true, title: p.client || p.name, riseOnHover: true, zIndexOffset: p.id === S.mapPick ? 1000 : 0 });
+  const points = [];
+  located().forEach(p => {
+    const open = openTasksOf(p).filter(t => t.location_lat == null);
+    if (!match(p) || (S.mapLayers.openOnly && !open.length)) return;
+    points.push([p.lat, p.lng]);
+    const m = L.marker([p.lat, p.lng], { icon: customerIcon(p, open), keyboard: true, title: p.client || p.name, riseOnHover: true, zIndexOffset: p.id === S.mapPick ? 1000 : 0 });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); S.mapPick = p.id; S.mapMode = null; removeTemp(); updateMapLayers(); renderMapPanel(); });
     m.addTo(M.customers);
   });
+  const groups = new Map(), projects = new Map(S.projects.map(p => [p.id, p]));
+  for (const t of S.tasks) {
+    const p = projects.get(t.project_id);
+    if (!p || t.location_lat == null || (S.mapLayers.openOnly && t.status === 'done')) continue;
+    if (!match(p) && !match({name: t.location_name})) continue;
+    if (!groups.has(t.location_id)) groups.set(t.location_id, []);
+    groups.get(t.location_id).push(t);
+  }
+  for (const [id, tasks] of groups) {
+    const t = tasks[0], pos = taskPosition(t);
+    points.push([pos.lat, pos.lng]);
+    const popup = document.createElement('div');
+    popup.className = 'stack location-popup';
+    popup.innerHTML = `<b>${esc(taskSite(t))}</b>` + tasks.map(job =>
+      `<button class="btn" type="button" data-id="${esc(job.id)}">${esc(job.no_label)} · ${esc(job.title)}</button>`).join('');
+    popup.onclick = e => { const button = e.target.closest('button'); if (button) acts.open(button); };
+    const icon = customerIcon({id, client: t.location_name}, tasks.filter(job => job.status !== 'done'));
+    L.marker([pos.lat, pos.lng], {icon, title: t.location_name, riseOnHover: true})
+      .bindPopup(popup, {maxWidth: 250, maxHeight: 250}).addTo(M.customers);
+  }
   M.photos.clearLayers();
   if (S.mapLayers.photos) {
     S.tasks.forEach(t => t.photos.forEach(x => {
@@ -984,10 +1050,9 @@ function updateMapLayers() {
   }
   if (!M.didFit) {
     M.didFit = true;
-    const pts = shown.map(p => [p.lat, p.lng]);
     const wide = innerWidth >= 900;
     const pad = wide ? { paddingTopLeft: [410, 120], paddingBottomRight: [60, 40] } : { paddingTopLeft: [40, 130], paddingBottomRight: [40, 40] };
-    if (pts.length) M.map.fitBounds(pts.length === 1 ? [pts[0], pts[0]] : pts, { ...pad, maxZoom: 15 });
+    if (points.length) M.map.fitBounds(points.length === 1 ? [points[0], points[0]] : points, { ...pad, maxZoom: 15 });
   }
 }
 function renderMapChips() {
@@ -1034,7 +1099,7 @@ function panelCustomer(p, here) {
       <button class="btn" data-act="admEdit" data-kind="customer" data-id="${p.id}">${ic('building', 's')}Müşteri profili</button>
     </div>
     <div class="sec-h" style="margin:8px 0 0"><h4>${ic('board', 's')}Açık işler ${open.length}</h4><span class="muted row">${ic('check', 'xs')}${done}</span></div>
-    ${open.length ? open.map(t => `<button class="mini" data-act="open" data-id="${t.id}">${coverPid(t) ? `<img src="${thumb(coverPid(t))}" alt="">` : '<span></span>'}<span style="min-width:0"><b>${esc(t.title)}</b><span class="due ${dueCls(t)}">${dueLabel(t)}</span></span>${stPill(t.status)}</button>`).join('') : empty('check', 'Açık iş yok')}
+    ${open.length ? open.map(t => `<button class="mini" data-act="open" data-id="${t.id}">${coverPid(t) ? `<img src="${thumb(coverPid(t))}" alt="">` : '<span></span>'}<span style="min-width:0"><b>${esc(t.title)}</b><span class="due ${dueCls(t)}">${esc(t.location_name ? t.location_name + ' · ' : '')}${dueLabel(t)}</span></span>${stPill(t.status)}</button>`).join('') : empty('check', 'Açık iş yok')}
   </div>`;
 }
 function panelPick() {
@@ -1229,10 +1294,55 @@ function viewAdmin() {
   if (!canDispatch()) return viewProfile();
   const activeN = S.allProjects.filter(p => !p.archived).length;
   const tabs = [['customers', 'Müşteriler', 'building', activeN], ['team', isMgr() ? 'Ekip' : 'Ekibim', 'users', S.users.length]];
-  if (isMgr()) tabs.push(['skills', 'Yetenekler', 'wrench', S.skills.length], ['system', 'Sistem', 'gear', null]);
+  if (isMgr()) tabs.push(['skills', 'Yetenekler', 'wrench', S.skills.length], ['satisfaction', 'Memnuniyet', 'chat', null], ['system', 'Sistem', 'gear', null]);
   if (!tabs.some(t => t[0] === S.admTab)) S.admTab = 'customers';
   return `<div class="tabs" role="tablist" aria-label="Yönetim">${tabs.map(([k, l, i, n]) => `<button role="tab" data-act="admTab" data-tab="${k}" aria-selected="${S.admTab === k}">${ic(i, 's')}${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`
-    + { customers: admCustomers, team: admTeam, skills: admSkills, system: admSystem }[S.admTab]();
+    + { customers: admCustomers, team: admTeam, skills: admSkills, satisfaction: admSatisfaction, system: admSystem }[S.admTab]();
+}
+
+let ratingsSeq = 0;
+async function loadLowRatings() {
+  if (!isMgr()) return;
+  const seq = ++ratingsSeq, epoch = authEpoch;
+  try {
+    const data = await api('GET', '/api/admin/satisfaction');
+    if (seq !== ratingsSeq || epoch !== authEpoch) return;
+    S.lowRatings = data.ratings;
+    S.lowRatingsError = '';
+  } catch (e) {
+    if (seq !== ratingsSeq || epoch !== authEpoch) return;
+    if (e.status === 401) return fail(e);
+    S.lowRatingsError = e.message;
+  }
+  const section = $('#low-ratings');
+  if (section) section.outerHTML = admSatisfaction();
+}
+
+function ratingDetail(r) {
+  return `<div class="bar"><b>${scoreText(r.average)}</b><time class="muted" datetime="${esc(r.updated_at)}">${dateTime(r.updated_at)}</time></div>
+    <dl class="facts rating-scores">${Object.entries(SCORE_LABELS).map(([key, label]) =>
+      `<div><dt class="muted">${label}</dt><dd>${r[key]} / 5</dd></div>`).join('')}</dl>
+    ${r.comment ? `<p class="rating-comment">${esc(r.comment)}</p>` : ''}`;
+}
+
+function admSatisfaction() {
+  return `<section id="low-ratings" class="panel stack"><div class="sec-h"><h4>${ic('chat', 's')}Son düşük puanlar</h4></div>
+    ${S.lowRatingsError ? empty('alert', esc(S.lowRatingsError), '<button class="btn" data-act="refreshRatings">Tekrar dene</button>')
+    : S.lowRatings == null ? '<span role="status">Yükleniyor…</span>'
+    : S.lowRatings.map(r => `<article class="panel stack">
+      <button class="ucard" data-act="open" data-id="${esc(r.task_id)}">${ic('board', 's')}
+        <span><b>${esc(r.no_label)} · ${esc(r.title)}</b><span class="sub">${esc(r.customer)}</span></span>${ic('chevron', 's')}</button>
+      ${ratingDetail(r)}</article>`).join('') || empty('check', 'Düşük puan yok')}
+  </section>`;
+}
+
+function loadAdminTab() {
+  if (S.admTab === 'satisfaction') loadLowRatings();
+  if (S.admTab === 'system') {
+    if (can('owner')) loadIntegrations();
+    loadTrash();
+    loadAudit();
+  }
 }
 function admCustomers() {
   const q = S.admQ.trim().toLocaleLowerCase('tr');
@@ -1411,10 +1521,13 @@ function modalCustomer(m) {
     ? empty('alert', esc(m.error), '<button class="btn" data-act="custProfileRetry">Tekrar dene</button>')
     : empty('clock', 'Müşteri profili yükleniyor…')}</div>` + (m.cached && p.id ? customerForm(p, null, false) : '');
 
-  const tabs = [['info', 'Bilgiler', 'building'], ['tasks', 'İşler', 'board'], ['photos', 'Fotoğraflar', 'gallery'], ['delivery', 'Garanti ve belgeler', 'report']];
+  const tabs = [['info', 'Bilgiler', 'building'], ['tasks', 'İşler', 'board'], ['locations', 'Lokasyonlar', 'pin'],
+    ['photos', 'Fotoğraflar', 'gallery'], ['delivery', 'Garanti ve belgeler', 'report']];
   const counts = [['open', 'Açık', 'board'], ['late', 'Geciken', 'clock'], ['done', 'Tamamlanan', 'check'], ['total', 'Toplam', 'list']];
+  const satisfaction = m.profile.satisfaction;
   return head + `<div class="customer-profile">
-    <div class="kpis">${counts.map(([key, label, icon]) => `<span${key === 'late' ? ' class="late"' : ''}>${ic(icon, 'xs')}${m.profile.stats[key]} ${label}</span>`).join('')}</div>
+    <div class="kpis">${counts.map(([key, label, icon]) => `<span${key === 'late' ? ' class="late"' : ''}>${ic(icon, 'xs')}${m.profile.stats[key]} ${label}</span>`).join('')}
+      ${satisfaction?.count ? `<span>${ic('chat', 'xs')}Memnuniyet ${scoreText(satisfaction.average)} · ${satisfaction.count} değerlendirme</span>` : ''}</div>
     <div class="seg customer-profile-tabs" role="group" aria-label="Müşteri profili bölümleri">
       ${tabs.map(([key, label, icon]) => `<button type="button" aria-pressed="${m.tab === key}" aria-controls="${key === 'info' ? 'customer-info' : 'customer-profile-panel'}" data-act="custProfileTab" data-tab="${key}">${ic(icon, 'xs')}${label}</button>`).join('')}
     </div>
@@ -1457,14 +1570,16 @@ function customerForm(p, stats, editable = canCust()) {
         <button class="btn primary" type="submit">${ic('check', 's')}Kaydet</button>
       </div>` : ''}</form>`;
 }
-function customerProfileSection({ profile, tab }) {
+function customerProfileSection(m) {
+  const { profile, tab } = m;
   const { stats, tasks, photos, warranties, documents } = profile;
+  if (tab === 'locations') return customerLocations(m);
   const row = (id, icon, title, detail, end = '', act = 'open') => `<button class="ucard" data-act="custProfileOpen" data-target="${act}" data-id="${id}">
     ${ic(icon, 's')}<span><b>${esc(title)}</b><span class="sub">${detail}</span></span>${end || ic('chevron', 's')}</button>`;
   const number = n => `İE-${String(n).padStart(4, '0')}`;
   if (tab === 'tasks') return tasks.length ? `<div class="stack">
     ${stats.total > tasks.length ? `<span class="muted">Son ${tasks.length} iş</span>` : ''}
-    ${tasks.map(t => row(t.id, 'board', t.title, `${esc(t.no_label)} · ${esc(dueLabel(t))}`, stPill(t.status))).join('')}</div>`
+    ${tasks.map(t => row(t.id, 'board', t.title, [t.no_label, t.location_name, dueLabel(t)].filter(Boolean).map(esc).join(' · '), stPill(t.status))).join('')}</div>`
     : empty('board', 'İş yok');
   if (tab === 'photos') return photos.length ? `<div class="masonry">${photos.map(p => {
     const title = task(p.task_id)?.title;
@@ -1480,6 +1595,68 @@ function customerProfileSection({ profile, tab }) {
     ${documents.length ? documents.map(d => row(d.task_id, 'report', d.title, number(d.number) + (d.closed_at ? ' · ' + fmtTime(d.closed_at) : ''),
       `<span class="pill ok">${ic('sign', 'xs')}İmzalı</span>`, 'deliveryPdf')).join('') : empty('report', 'İmzalı teslim belgesi yok')}
   </div>`;
+}
+
+function customerLocations(m) {
+  if (m.locationsError) return empty('alert', esc(m.locationsError), '<button class="btn" data-act="custLocationsRetry">Tekrar dene</button>');
+  if (!m.locations) return '<span role="status">Lokasyonlar yükleniyor…</span>';
+  const editable = canCust();
+  const items = locationTree(m.locations);
+  return `${editable ? '<div class="bar"><button class="btn primary" data-act="custLocationEdit">Lokasyon ekle</button></div>' : ''}
+    ${editable && m.locationEdit ? locationForm(m.locations, m.locationEdit) : ''}
+    ${items.map(([l, depth]) => `<article class="panel location-row" style="--depth:${Math.min(depth, 5)}">
+      <div class="bar"><b class="grow">${esc(l.name)}</b><span class="pill">${l.kind}</span>
+      ${editable ? `<button class="ib" data-act="custLocationEdit" data-id="${l.id}" aria-label="Lokasyonu düzenle">${ic('pen', 's')}</button>` : ''}</div>
+      ${l.address ? `<div>${esc(l.address)}</div>` : ''}
+      ${l.notes ? `<p class="location-notes">${esc(l.notes)}</p>` : ''}
+      ${l.lat != null ? `<a class="btn" href="${dirUrl(l)}" target="_blank" rel="noopener">${ic('nav', 'xs')}Yol tarifi</a>` : ''}
+    </article>`).join('') || empty('pin', 'Lokasyon yok')}`;
+}
+
+function locationForm(locations, l) {
+  const types = ['şube', 'bina', 'blok', 'bölüm'];
+  return `<form class="panel location-form" data-form="location">
+    <h4>${l.id ? 'Lokasyonu düzenle' : 'Yeni lokasyon'}</h4>
+    ${fld('location-name', 'Ad', 'pin', 'name="name" required maxlength="120"', l.name)}
+    <div class="facts">
+      <label class="field">Tür<select class="select" name="kind">${types.map(kind =>
+        `<option value="${kind}"${kind === l.kind ? ' selected' : ''}>${kind}</option>`).join('')}</select></label>
+      <label class="field">Üst lokasyon<select class="select" name="parent_id">
+        ${locationOptions(locations, l.parent_id, 'Yok', l.id)}</select></label>
+    </div>
+    ${fld('location-address', 'Adres', 'building', 'name="address" maxlength="200"', l.address)}
+    <div class="facts">
+      ${fld('location-lat', 'Enlem', 'target', 'name="lat" type="number" step="any" min="-90" max="90"', l.lat)}
+      ${fld('location-lng', 'Boylam', 'target', 'name="lng" type="number" step="any" min="-180" max="180"', l.lng)}
+    </div>
+    <label class="field">Notlar<textarea class="input" name="notes" rows="2" maxlength="1000">${esc(l.notes)}</textarea></label>
+    <div class="bar">
+      <button class="btn primary" type="submit">Kaydet</button>
+      <button class="btn" type="button" data-act="custLocationCancel">Vazgeç</button>
+      ${l.id ? `<button class="btn bad" type="button" data-act="custLocationDelete">${ic('trash', 's')}Sil</button>` : ''}
+    </div>
+  </form>`;
+}
+
+function renderCustomerLocations(m) {
+  if (m === S.modal && m.tab === 'locations') $('#customer-profile-panel').innerHTML = customerLocations(m);
+}
+
+async function loadCustomerLocations(m) {
+  if (m.locationsLoading) return;
+  m.locationsLoading = true;
+  m.locationsError = '';
+  renderCustomerLocations(m);
+  try {
+    const data = await api('GET', `/api/projects/${m.id}/locations`);
+    m.locations = data.locations;
+  } catch (e) {
+    if (m === S.modal && e.status === 401) return fail(e);
+    m.locationsError = e.message;
+  } finally {
+    m.locationsLoading = false;
+    renderCustomerLocations(m);
+  }
 }
 function modalUser(m) {
   const roles = S.me.perms.roles;
@@ -1660,6 +1837,7 @@ function renderSheet() {
   const link = t.photos.find(p => p.pid === S.active);
   const before = firstOf(t, 'before'), after = lastOf(t, 'after');
   const p = proj(t.project_id);
+  const pos = taskPosition(t, p);
   const pool = isPool(t);
   const canEdit = mine(t);
   const disp = canDispatch();
@@ -1676,8 +1854,8 @@ function renderSheet() {
     <div class="sheet-body">
       ${pool && disp ? `<div class="note bar"><span class="grow row">${ic('users', 's')}Havuzda, kimseye atanmamış</span><button class="btn primary" data-act="claim" data-id="${t.id}">Üstlen</button></div>` : ''}
       ${t.rejected_reason ? `<div class="note bad">${ic('swap', 's')}<span><b>Geri gönderildi:</b> ${esc(t.rejected_reason)}</span></div>` : ''}
-      <div class="where">${ic('building', 's')}<b style="color:var(--ink)">${esc(p?.client || p?.name || '')}</b>${p?.address ? `<span>${esc(p.address)}</span>` : ''}
-        ${p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${ic('phone', 'xs')}Ara</a>` : ''}${p?.lat != null ? `<a href="${dirUrl(p)}" target="_blank" rel="noopener">${ic('nav', 'xs')}Yol tarifi</a>` : ''}</div>
+      <div class="where">${ic('building', 's')}<b style="color:var(--ink)">${esc(taskSite(t, p))}</b>${p?.address && !t.location_name ? `<span>${esc(p.address)}</span>` : ''}
+        ${p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${ic('phone', 'xs')}Ara</a>` : ''}${pos?.lat != null ? `<a href="${dirUrl(pos)}" target="_blank" rel="noopener">${ic('nav', 'xs')}Yol tarifi</a>` : ''}</div>
       ${p?.notes ? `<div class="note">${ic('chat', 's')}<span>${esc(p.notes)}</span></div>` : ''}
       <div class="facts">
         <label class="field"><span>${ST_ICON[t.status]}Durum</span><select id="t-status" class="select" data-change="status" ${canEdit && (t.status !== 'done' || right('review')) ? '' : 'disabled'}>${STATUSES.map(s => `<option value="${s.id}"${t.status === s.id ? ' selected' : ''}${!right('review') && s.id === 'done' ? ' disabled' : ''}>${s.name}</option>`).join('')}</select></label>
@@ -1685,7 +1863,12 @@ function renderSheet() {
         <label class="field"><span>${ic('wrench', 'xs')}Yetenek</span><select id="t-skill" class="select" data-change="skill" ${disp ? '' : 'disabled'}><option value="">Belirtilmedi</option>${S.skills.map(k => `<option value="${k.id}"${t.skill_id === k.id ? ' selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>
         <label class="field"><span>${ic('calendar', 'xs')}Son tarih</span><input id="t-due" type="date" class="input" value="${t.due}" data-change="due" ${canEdit && right('due') ? '' : 'disabled'}></label>
         <label class="field"><span>${ic('alert', 'xs')}Öncelik</span><select id="t-prio" class="select" data-change="priority" ${canEdit && right('priority') ? '' : 'disabled'}><option value="normal"${t.priority === 'normal' ? ' selected' : ''}>Normal</option><option value="high"${t.priority === 'high' ? ' selected' : ''}>Acil</option></select></label>
+        ${canEdit ? jobLocationSelect(t.project_id, t.location_id, 'taskLocation', 't-location') : ''}
       </div>
+      ${t.ratings?.length ? `<section class="panel stack">
+        <div class="sec-h"><h4>${ic('chat', 's')}Müşteri memnuniyeti</h4><span class="no">${t.ratings.length}</span></div>
+        ${t.ratings.map(r => `<div class="stack">${ratingDetail(r)}</div>`).join('')}
+      </section>` : ''}
       ${suggestions(t)}
       ${canEdit ? workActions(t) : ''}
 
@@ -1695,7 +1878,7 @@ function renderSheet() {
           ${anns.map((a, i) => `<span class="mk" style="left:${a.x}%;top:${a.y}%" title="${esc(a.text)}">${i + 1}</span>`).join('')}
           ${S.draftPin ? `<span class="mk new" style="left:${S.draftPin.x}%;top:${S.draftPin.y}%">${anns.length + 1}</span>` : ''}
         </div></div>
-        <div class="vbar"><div class="info"><span class="glass tg ${link.type}">${ic(TYPE_IC[link.type], 'xs')}${TYPES[link.type]}</span><span>${ic('clock', 'xs')}${fmtTime(ph.taken_at)}</span>${ph.lat != null ? `<span title="${esc(fmtGps(ph))}">${ic('pin', 'xs')}${GPS_SRC[ph.gps_source]}${ph.gps_accuracy ? ` ±${Math.round(ph.gps_accuracy)} m` : ''}</span>` : ''}${photoDistChip(ph, p)}</div>
+        <div class="vbar"><div class="info"><span class="glass tg ${link.type}">${ic(TYPE_IC[link.type], 'xs')}${TYPES[link.type]}</span><span>${ic('clock', 'xs')}${fmtTime(ph.taken_at)}</span>${ph.lat != null ? `<span title="${esc(fmtGps(ph))}">${ic('pin', 'xs')}${GPS_SRC[ph.gps_source]}${ph.gps_accuracy ? ` ±${Math.round(ph.gps_accuracy)} m` : ''}</span>` : ''}${photoDistChip(ph, pos)}</div>
           ${canEdit ? `<div class="row"><button class="btn icon ${S.annot ? 'primary' : ''}" data-act="annot" aria-pressed="${S.annot}" aria-label="İşaretle" title="İşaretle">${ic(S.annot ? 'check' : 'pen', 's')}</button><button class="btn icon bad" data-act="unlink" aria-label="Fotoğrafı işten kaldır" title="Kaldır">${ic('trash', 's')}</button></div>` : ''}</div>
         ${ph.address ? `<div class="addr row">${ic('pin', 'xs')}${esc(ph.address)}</div>` : ''}
         ${S.annot && !S.draftPin ? `<div class="note">${ic('pen', 's')}<span>Fotoğrafta noktaya dokun</span></div>` : ''}
@@ -1813,7 +1996,7 @@ function applyTheme() {
 
 /* ---------- eylemler ---------- */
 // Bağımsız diyalog, canlı pano güncellemelerinde girilen değeri korur.
-function taskDialog(title, label, control, submit) {
+function taskDialog(title, label, control, submit, withLocation = false) {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog');
     dialog.className = 'task-dialog';
@@ -1821,11 +2004,22 @@ function taskDialog(title, label, control, submit) {
     dialog.innerHTML = `<form class="stack">
       <h2 id="task-question">${esc(title)}</h2>
       <label class="field"><span>${esc(label)}</span>${control}</label>
+      ${withLocation ? jobLocationSelect(null, null, '', 'new-task-location') : ''}
       <div class="bar"><button type="button" class="btn">Vazgeç</button>
         <button type="submit" class="btn primary">${esc(submit)}</button></div>
     </form>`;
     document.body.append(dialog);
     const field = dialog.querySelector('select, textarea');
+    const location = dialog.querySelector('#new-task-location');
+    if (location) {
+      const updateLocations = () => {
+        const rows = locationsOf(field.value);
+        location.innerHTML = locationOptions(rows);
+        location.closest('label').hidden = !rows.length;
+      };
+      field.addEventListener('change', updateLocations);
+      updateLocations();
+    }
     dialog.querySelector('button').onclick = () => dialog.close();
     field.oninput = () => field.setCustomValidity('');
     dialog.onsubmit = e => {
@@ -1836,7 +2030,9 @@ function taskDialog(title, label, control, submit) {
         return;
       }
       const remind = dialog.querySelector('#work-reminder');
-      dialog.close(remind ? JSON.stringify({reason:field.value.trim(),remind:remind.value}) : field.value.trim());
+      const value = field.value.trim();
+      if (location) dialog.close(JSON.stringify({project_id: value, location_id: location.value || null}));
+      else dialog.close(remind ? JSON.stringify({reason:value,remind:remind.value}) : value);
     };
     dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue); };
     dialog.showModal();
@@ -2222,8 +2418,9 @@ const acts = {
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },
-  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin' && S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); loadAudit(); } },
-  admTab: a => { S.admTab = a.dataset.tab; render(); if (S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); loadAudit(); } },
+  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin') loadAdminTab(); },
+  admTab: a => { S.admTab = a.dataset.tab; render(); loadAdminTab(); },
+  refreshRatings: loadLowRatings,
   admArch: () => { S.admArch = !S.admArch; render(); },
   admNew: a => { S.modal = { kind: a.dataset.kind }; renderModal(); },
   admEdit: a => {
@@ -2243,6 +2440,29 @@ const acts = {
     panel.hidden = m.tab === 'info';
     panel.innerHTML = panel.hidden ? '' : customerProfileSection(m);
     for (const button of a.parentElement.children) button.setAttribute('aria-pressed', button === a);
+    if (m.tab === 'locations' && !m.locations) loadCustomerLocations(m);
+  },
+  custLocationsRetry: () => loadCustomerLocations(S.modal),
+  custLocationEdit: a => {
+    const m = S.modal;
+    m.locationEdit = m.locations.find(l => l.id === a.dataset.id) || {};
+    renderCustomerLocations(m);
+    $('#location-name')?.focus();
+    $('#location-name')?.scrollIntoView({block: 'nearest'});
+  },
+  custLocationCancel: () => {
+    const m = S.modal;
+    m.locationEdit = null;
+    renderCustomerLocations(m);
+  },
+  custLocationDelete: async () => {
+    const m = S.modal, l = m.locationEdit;
+    if (!confirm(l.name + ' lokasyonu silinsin mi?')) return;
+    const r = await run(() => api('DELETE', `/api/projects/${m.id}/locations/${l.id}`), 'Lokasyon silindi');
+    if (r && m === S.modal) {
+      m.locationEdit = null;
+      loadCustomerLocations(m);
+    }
   },
   custProfileOpen: async a => {
     const m = S.modal;
@@ -2330,15 +2550,16 @@ const acts = {
   trashPurge: a => { if (!confirm(`${a.dataset.label} kalıcı olarak silinsin mi? Fotoğrafları ve imzası da silinir. Bu işlem geri alınamaz.`)) return; run(() => api('DELETE', `/api/trash/${a.dataset.id}`), 'İş kalıcı olarak silindi'); },
   newTask: async () => {
     if (!S.projects.length) { acts.admNew({ dataset: { kind: 'customer' } }); return; }
-    const pid = await taskDialog('Yeni iş', 'Müşteri',
+    const selection = await taskDialog('Yeni iş', 'Müşteri',
       `<select class="select" required autofocus>
         <option value="" hidden>Müşteri seç</option>
         ${S.projects.map(p => `<option value="${esc(p.id)}"${S.project === p.id || S.projects.length === 1 ? ' selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}
-      </select>`, 'İş oluştur');
-    if (!pid) return;
-    const r = await run(() => api('POST', '/api/tasks', { project_id: pid, title: '' }));
+      </select>`, 'İş oluştur', true);
+    if (!selection) return;
+    const body = JSON.parse(selection);
+    const r = await run(() => api('POST', '/api/tasks', body));
     if (r) {
-      if (S.project !== 'all') S.project = pid;
+      if (S.project !== 'all') S.project = body.project_id;
       S.open = r.id; S.active = null; render(); setTimeout(() => $('#t-title')?.focus(), 50); }
   },
   unpend: a => { const [p] = S.pending.splice(+a.dataset.i, 1); URL.revokeObjectURL(p.url); renderMain(); },
@@ -2347,7 +2568,8 @@ const acts = {
     a.disabled = true;
     const gps = await deviceGps();
     const params = { type: S.cam.type, title: $('#cam-title')?.value.trim() || '', lat: gps?.lat ?? null, lng: gps?.lng ?? null, acc: gps?.acc ?? null };
-    if (S.cam.target === 'new') params.project_id = S.cam.project; else params.task_id = S.cam.target;
+    if (S.cam.target === 'new') Object.assign(params, {project_id: S.cam.project, location_id: S.cam.location});
+    else params.task_id = S.cam.target;
     const files = S.pending.map(p => p.blob);
     S.pending.forEach(p => URL.revokeObjectURL(p.url)); S.pending = [];
     store.set('camera-'+S.me.id,'');
@@ -2438,7 +2660,7 @@ const acts = {
   },
   applySug: a => run(() => api('PATCH', `/api/projects/${a.dataset.id}`, { apply_suggestion: true }), 'Adres güncellendi'),
   dismissSug: a => run(() => api('PATCH', `/api/projects/${a.dataset.id}`, { dismiss_suggestion: true })),
-  camPickNear: () => { if (S.cam.near) { S.cam.project = S.cam.near.id; S.cam.userPicked = true; render(); } },
+  camPickNear: () => { if (S.cam.near) { S.cam.project = S.cam.near.id; S.cam.location = null; S.cam.userPicked = true; render(); } },
   camNewHere: () => { const g = S.here; S.view = 'map'; S.mapMode = 'new'; S.mapDetail = false; render(); if (g) { showMe(g, true); setPickPoint(g); } },
   cal: a => { const d = +a.dataset.d; if (d === 0) { const n = new Date(); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } else { const n = new Date(S.cal.y, S.cal.m + d, 1); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } render(); },
   theme: a => { S.theme = a.dataset.theme; store.set('ft-style', S.theme); applyTheme(); render(); api('PATCH', '/api/me', { theme: S.theme }).catch(() => {}); },
@@ -2465,7 +2687,9 @@ const changes = {
   hdrProj: el => { S.project = el.value; render(); },
   camFile: el => { for (const f of el.files) S.pending.push({ blob: f, url: URL.createObjectURL(f) }); el.value = ''; renderMain(); },
   camTarget: el => { S.cam.target = el.value; renderMain(); },
-  camProject: el => { S.cam.project = el.value; S.cam.userPicked = true; renderMain(); },
+  camProject: el => { S.cam.project = el.value; S.cam.location = null; S.cam.userPicked = true; renderMain(); },
+  camLocation: el => { S.cam.location = el.value || null; },
+  taskLocation: el => patchTask({location_id: el.value || null}, 'İş lokasyonu kaydedildi'),
   camType: el => { S.cam.type = el.value; renderMain(); },
   title: el => { const t = task(S.open); const v = el.value.trim(); if (!v || v === t.title) return; patchTask({ title: v }); },
   status: el => { const t = task(S.open); moveTask(t.id, el.value); },
@@ -2506,6 +2730,17 @@ const changes = {
 const forms = {
   createTaskShare,
   shareNote: saveShareNote,
+  location: async f => {
+    const m = S.modal, l = m.locationEdit;
+    const body = Object.fromEntries(new FormData(f));
+    const r = await run(() => l.id
+      ? api('PATCH', `/api/projects/${m.id}/locations/${l.id}`, body)
+      : api('POST', `/api/projects/${m.id}/locations`, body), 'Lokasyon kaydedildi');
+    if (r && m === S.modal) {
+      m.locationEdit = null;
+      loadCustomerLocations(m);
+    }
+  },
   planning: async form => {
     const d = new FormData(form);
     const data = {warranty:d.get('warranty')};

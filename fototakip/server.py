@@ -383,7 +383,9 @@ class SignatureHandler(Handler):
             path in {"/imza.html", "/imza.js", "/takip.html", "/takip.js"}
             or path.startswith("/api/takip/foto/")
         )
-        if not read and (self.command, path) not in {("POST", "/api/imza"), ("POST", "/api/takip")}:
+        if not read and (self.command, path) not in {
+            ("POST", "/api/imza"), ("POST", "/api/takip"), ("POST", "/api/takip/puan")
+        }:
             self.send_error(404)
             return
         Handler._dispatch(self)

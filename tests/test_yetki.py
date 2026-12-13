@@ -103,6 +103,36 @@ class YetkiTest(unittest.TestCase):
                              {p["pid"] for no in expected for p in jobs[no]["photos"]})
             self.assertEqual(client.call("GET", "/api/projects/yok/profile")[0], 404)
 
+    def test_satisfaction_and_location_endpoint_role_boundaries(self):
+        owner, manager, lead, field = (self.c(n) for n in ("yonetici", "yonetici2", "lider", "saha1"))
+        guest = Client(self.base)
+        foreign = owner.call("POST", "/api/projects", {"name": "Yeni müşteri"})[1]["id"]
+        pid = next(t["project_id"] for t in field.boot()["tasks"] if t["no"] == 141)
+        own, other = f"/api/projects/{pid}/locations", f"/api/projects/{foreign}/locations"
+        body = {"name": "Örnek bina", "kind": "bina"}
+        try:
+            status, foreign_row = manager.call("POST", other, body)
+            self.assertEqual(status, 200, foreign_row)
+            status, row = lead.call("POST", own, body)
+            self.assertEqual(status, 200, row)
+            own_item, other_item = f"{own}/{row['id']}", f"{other}/{foreign_row['id']}"
+            self.assertEqual(field.call("GET", own)[0], 200)
+            self.assertEqual(field.call("GET", other)[0], 404)
+            self.assertNotIn(foreign_row["id"], {l["id"] for l in field.boot()["locations"]})
+            for method, visible_path, hidden_path in (("POST", own, other), ("PATCH", own_item, other_item),
+                                                      ("DELETE", own_item, other_item)):
+                self.assertEqual(guest.call(method, visible_path, body)[0], 401)
+                self.assertEqual(field.call(method, visible_path, body)[0], 403)
+                self.assertEqual(field.call(method, hidden_path, body)[0], 404)
+            self.assertEqual(guest.call("GET", own)[0], 401)
+            self.assertEqual(lead.call("PATCH", f"{other}/{row['id']}", body)[0], 404)
+            self.assertEqual(manager.call("PATCH", own_item, {"name": "Yeni ad"})[0], 200)
+            self.assertEqual(manager.call("DELETE", own_item)[0], 200)
+            for actor, expected in ((guest, 401), (field, 403), (lead, 403), (manager, 200), (owner, 200)):
+                self.assertEqual(actor.call("GET", "/api/admin/satisfaction")[0], expected)
+        finally:
+            owner.call("DELETE", f"/api/projects/{foreign}")
+
     def test_lead_sees_team_and_pool(self):
         mgr, lead = self.c("yonetici").boot(), self.c("lider")
         lb = lead.boot()

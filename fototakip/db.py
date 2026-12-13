@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SCHEMA = """
 CREATE TABLE users (
@@ -274,9 +274,47 @@ MIGRATIONS = {
     );
     CREATE INDEX idx_share_links_task ON share_links(task_id)
     """,
+    10: """
+    CREATE TABLE locations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        parent_id TEXT REFERENCES locations(id),
+        kind TEXT NOT NULL CHECK(kind IN ('şube', 'bina', 'blok', 'bölüm')),
+        name TEXT NOT NULL,
+        address TEXT NOT NULL DEFAULT '',
+        lat REAL,
+        lng REAL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX locations_project ON locations(project_id);
+    CREATE INDEX locations_parent ON locations(parent_id);
+    ALTER TABLE tasks ADD COLUMN location_id TEXT REFERENCES locations(id);
+    CREATE INDEX tasks_location ON tasks(location_id);
+    CREATE TABLE satisfaction (
+        share_id TEXT PRIMARY KEY REFERENCES share_links(id) ON DELETE CASCADE,
+        service INTEGER NOT NULL CHECK(service BETWEEN 1 AND 5),
+        staff INTEGER NOT NULL CHECK(staff BETWEEN 1 AND 5),
+        timeliness INTEGER NOT NULL CHECK(timeliness BETWEEN 1 AND 5),
+        overall INTEGER NOT NULL CHECK(overall BETWEEN 1 AND 5),
+        comment TEXT NOT NULL CHECK(length(comment) <= 1000),
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE notices_new (
+        id TEXT PRIMARY KEY, sender TEXT REFERENCES users(id),
+        title TEXT NOT NULL, message TEXT NOT NULL, due INTEGER NOT NULL,
+        require_ack INTEGER NOT NULL, created_at TEXT NOT NULL,
+        rating_id TEXT UNIQUE REFERENCES satisfaction(share_id) ON DELETE CASCADE,
+        CHECK ((sender IS NULL) != (rating_id IS NULL))
+    );
+    INSERT INTO notices_new(id,sender,title,message,due,require_ack,created_at)
+        SELECT id,sender,title,message,due,require_ack,created_at FROM notices;
+    DROP TABLE notices;
+    ALTER TABLE notices_new RENAME TO notices
+    """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.
-REBUILD_MIGRATIONS = {4}
+REBUILD_MIGRATIONS = {4, 10}
 
 # SQLite aynı anda tek yazıcıya izin verir; yazmaları süreç içinde sıraya sokuyoruz.
 WRITE_LOCK = threading.RLock()

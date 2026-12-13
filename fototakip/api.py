@@ -22,6 +22,10 @@ from . import __version__, ai_review, audit, auth, backups, db, geo, images, per
 STATUSES = ("open", "progress", "review", "done")
 STATUS_NAMES = {"open": "Açık", "progress": "Devam ediyor", "review": "Onay bekliyor", "done": "Tamamlandı"}
 TYPES = {"before": "önce", "progress": "süreç", "after": "sonra", "issue": "sorun"}
+RATING_FIELDS = ("service", "staff", "timeliness", "overall")
+RATING_LABELS = dict(zip(RATING_FIELDS, ("Hizmet", "Personel", "Zamanında teslim", "Genel deneyim")))
+LOCATION_FIELDS = {"parent_id": "Üst lokasyon", "kind": "Tür", "name": "Ad", "address": "Adres",
+                   "lat": "Enlem", "lng": "Boylam", "notes": "Notlar"}
 ROUTES: list[tuple[str, re.Pattern, object, bool]] = []
 
 
@@ -360,20 +364,42 @@ def notice_targets(con, actor):
         if perms.can_notify(actor, r)}
 
 
+def inbox_notices(con, user, nid=None):
+    rows = con.execute("""SELECT n.id, n.sender, n.title, n.message, n.due, n.require_ack, n.created_at,
+            r.delivered, r.opened, r.confirmed, COALESCE(u.name, 'Sistem') AS name,
+            u.role, u.active, t.id AS task_id, t.assignee_id, t.created_by, t.deleted_at,
+            a.role AS assignee_role, a.lead_id
+        FROM recipients r JOIN notices n ON n.id=r.notice_id LEFT JOIN users u ON n.sender=u.id
+        LEFT JOIN share_links s ON s.id=n.rating_id LEFT JOIN tasks t ON t.id=s.task_id
+        LEFT JOIN users a ON a.id=t.assignee_id
+        WHERE r.user_id=? AND n.due<=? AND (? IS NULL OR n.id=?) ORDER BY n.due DESC""",
+        (user["id"], int(time.time()), nid, nid))
+    for r in rows:
+        if r["sender"] is not None:
+            if not r["active"] or not perms.can_notify({"role": r["role"], "id": r["sender"]}, user):
+                continue
+        else:
+            assignee = ({"id": r["assignee_id"], "role": r["assignee_role"], "lead_id": r["lead_id"]}
+                        if r["assignee_role"] else None)
+            if not r["task_id"] or not perms.can_receive_rating_notice(con, user, r, assignee):
+                continue
+        item = {key: r[key] for key in ("id", "sender", "title", "message", "due", "require_ack", "created_at",
+                                      "delivered", "opened", "confirmed", "name", "role", "active")}
+        if r["task_id"]:
+            item["task_id"] = r["task_id"]
+        yield item
+
+
 @route("GET", "/api/notices")
 def notices(req):
     con, uid = req.con, req.user["id"]
     now = int(time.time())
     targets = notice_targets(con, req.user)
-    inbox = []
-    for r in con.execute("""SELECT n.*, r.delivered, r.opened, r.confirmed, u.name, u.role, u.active
-            FROM recipients r JOIN notices n ON n.id=r.notice_id JOIN users u ON n.sender=u.id
-            WHERE r.user_id=? AND n.due<=? ORDER BY n.due DESC""", (uid, now)):
-        if r["active"] and perms.can_notify({"role": r["role"], "id": r["sender"]}, req.user):
-            inbox.append(dict(r))
+    inbox = list(inbox_notices(con, req.user))
     sent = []
     if req.user["role"] != "field":
-        for r in con.execute("SELECT * FROM notices WHERE sender=? ORDER BY due DESC", (uid,)):
+        for r in con.execute("""SELECT id,sender,title,message,due,require_ack,created_at
+                              FROM notices WHERE sender=? ORDER BY due DESC""", (uid,)):
             people = [dict(p) for p in con.execute(
                 "SELECT user_id,delivered,opened,confirmed FROM recipients WHERE notice_id=?", (r["id"],))
                 if p["user_id"] in targets]
@@ -398,7 +424,7 @@ def send_notice(req):
         nid = db.new_id()
         if b.get("replace"):
             remove_pending(req, text_field(b, "replace"))
-        req.con.execute("INSERT INTO notices VALUES (?,?,?,?,?,?,?)", (
+        req.con.execute("INSERT INTO notices(id,sender,title,message,due,require_ack,created_at) VALUES (?,?,?,?,?,?,?)", (
             nid, req.user["id"], title, message, due or now, int(b.get("ack") is True), db.now()))
         req.con.executemany("INSERT INTO recipients(notice_id,user_id) VALUES (?,?)",
                             [(nid, i) for i in set(ids)])
@@ -421,11 +447,8 @@ def notice_action(req):
         if action == "cancel":
             remove_pending(req, nid)
         else:
-            r = req.con.execute("""SELECT u.id,u.role,n.require_ack FROM notices n
-                JOIN recipients r ON r.notice_id=n.id JOIN users u ON n.sender=u.id
-                WHERE n.id=? AND r.user_id=? AND n.due<=? AND u.active=1""",
-                (nid, req.user["id"], int(time.time()))).fetchone()
-            if not r or not perms.can_notify(r, req.user):
+            r = next(inbox_notices(req.con, req.user, nid), None)
+            if not r:
                 raise ApiError(404, "not_found", "Duyuru bulunamadı.")
             if action not in ("deliver", "open", "confirm") or (action == "confirm" and not r["require_ack"]):
                 raise ApiError(400, "action", "Geçersiz işlem.")
@@ -454,13 +477,16 @@ def availability(req):
 def bootstrap(req):
     con, user = req.con, req.user
     where, params = perms.task_filter(con, user)
-    rows = con.execute(f"SELECT t.* FROM tasks t WHERE {where} ORDER BY t.no", params).fetchall()
+    rows = con.execute(f"""SELECT t.*, l.name AS location_name, l.lat AS location_lat, l.lng AS location_lng
+        FROM tasks t LEFT JOIN locations l ON l.id=t.location_id WHERE {where} ORDER BY t.no""", params).fetchall()
     vis_p = perms.visible_project_ids(con, user)
     projects = [dict(r) for r in con.execute("SELECT * FROM projects ORDER BY created_at") if vis_p is None or r["id"] in vis_p]
+    locations = [dict(r) for r in con.execute("SELECT id,project_id,parent_id,kind,name FROM locations")
+                 if vis_p is None or r["project_id"] in vis_p]
     users = visible_users(con, user, [r["id"] for r in rows])
     skills = [dict(r) for r in con.execute("SELECT * FROM skills ORDER BY sort, name")]
     tasks = {r["id"]: {**dict(r), "no_label": wo(r["no"]), "photos": [], "comments": [], "checklist": [],
-                       "activity": [], "signature": None} for r in rows}
+                       "activity": [], "signature": None, "ratings": []} for r in rows}
     for item in tasks.values():
         if item["parent_id"] not in tasks:
             item["parent_id"] = None
@@ -483,6 +509,10 @@ def bootstrap(req):
             tasks[r["task_id"]]["activity"].append({"by": r["by_id"], "text": r["text"], "at": r["created_at"]})
         for r in con.execute(f"SELECT task_id, signer, created_at FROM signatures WHERE task_id IN ({marks})", ids):
             tasks[r["task_id"]]["signature"] = {"signer": r["signer"], "at": r["created_at"]}
+        for r in con.execute(f"""SELECT s.task_id, r.service, r.staff, r.timeliness, r.overall, r.comment, r.updated_at
+                FROM satisfaction r JOIN share_links s ON s.id=r.share_id
+                WHERE s.task_id IN ({marks}) ORDER BY r.updated_at DESC, r.share_id""", ids):
+            tasks[r["task_id"]]["ratings"].append(rating_data(r))
     if photos:
         pids = list(photos)
         marks = ",".join("?" * len(pids))
@@ -499,7 +529,8 @@ def bootstrap(req):
                             "customers": perms.can_manage_customers(user), "roles": list(perms.creatable_roles(user)),
                             "trash": perms.is_admin(user) and perms.can_use_trash(con, user),
                             "audit": perms.is_owner(user)}}
-    return {"me": me, "users": users, "projects": projects, "skills": skills, "tasks": list(tasks.values()), "photos": photos,
+    return {"me": me, "users": users, "projects": projects, "locations": locations,
+            "skills": skills, "tasks": list(tasks.values()), "photos": photos,
             "settings": {"task_rights": perms.task_matrix(con), "auto_rule": db.setting(con, "auto_rule", "1") == "1",
                          "ai_enabled": db.setting(con, "ai_enabled", "0") == "1", "trash_days": trash_days(con),
                          **{k: db.setting(con, k, "1") == "1" for k in BG_SETTINGS}},
@@ -537,13 +568,16 @@ def search(req):
     if len(q) < 2:
         return {"ids": []}
     like = f"%{q}%"
+    req.con.create_function("tr_key", 1, tr_key)
     rows = req.con.execute(
         """SELECT DISTINCT t.id, t.assignee_id, t.created_by, t.deleted_at FROM tasks t
            LEFT JOIN comments c ON c.task_id = t.id
            LEFT JOIN task_photos tp ON tp.task_id = t.id
            LEFT JOIN annotations a ON a.photo_id = tp.photo_id
-           WHERE t.title LIKE ? OR ('İE-' || printf('%04d', t.no)) LIKE ? OR c.text LIKE ? OR a.text LIKE ?""",
-        (like, like, like, like)).fetchall()
+           LEFT JOIN locations l ON l.id = t.location_id
+           WHERE t.title LIKE ? OR ('İE-' || printf('%04d', t.no)) LIKE ? OR c.text LIKE ? OR a.text LIKE ?
+                 OR INSTR(tr_key(COALESCE(l.name, '')), ?) > 0""",
+        (like, like, like, like, tr_key(q))).fetchall()
     return {"ids": [r["id"] for r in rows if perms.can_see_task(req.con, req.user, r)]}
 
 
@@ -833,6 +867,16 @@ def need_customers(req):
         raise ApiError(403, "forbidden", "Müşteri eklemek ve düzenlemek için ekip lideri ya da yönetici olmalısın.")
 
 
+def visible_project(req, pid):
+    visible = perms.visible_project_ids(req.con, req.user)
+    if visible is not None and pid not in visible:
+        raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+    project = req.con.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
+    if project is None:
+        raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+    return project
+
+
 @route("GET", r"/api/projects/(?P<pid>\w+)/profile")
 def project_profile(req):
     con, user, pid = req.con, req.user, req.match["pid"]
@@ -840,12 +884,7 @@ def project_profile(req):
     # Yetki denetimi ve tüm bölümler aynı okuma anındaki kayıtları kullanır.
     with con:
         con.execute("BEGIN")
-        visible = perms.visible_project_ids(con, user)
-        if visible is not None and pid not in visible:
-            raise ApiError(404, "not_found", "Müşteri bulunamadı.")
-        project = con.execute("SELECT * FROM projects WHERE id = ?", (pid,)).fetchone()
-        if not project:
-            raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+        project = visible_project(req, pid)
 
         where, params = perms.task_filter(con, user)
         scope = f"t.project_id = ? AND {where}"
@@ -857,8 +896,13 @@ def project_profile(req):
             FROM tasks t WHERE {scope}""", (today, *args)).fetchone()
         tasks = [{**dict(r), "no_label": wo(r["no"])} for r in con.execute(f"""
             SELECT t.id, t.no, t.project_id, t.title, t.status, t.assignee_id, t.due, t.priority,
-                   t.created_at, t.updated_at, t.archived
-            FROM tasks t WHERE {scope} ORDER BY t.created_at DESC, t.no DESC LIMIT 50""", args)]
+                   t.created_at, t.updated_at, t.archived, t.location_id, l.name AS location_name
+            FROM tasks t LEFT JOIN locations l ON l.id=t.location_id
+            WHERE {scope} ORDER BY t.created_at DESC, t.no DESC LIMIT 50""", args)]
+        satisfaction = con.execute(f"""SELECT COUNT(*) AS count,
+            ROUND(AVG((r.service+r.staff+r.timeliness+r.overall)/4.0), 2) AS average
+            FROM satisfaction r JOIN share_links s ON s.id=r.share_id JOIN tasks t ON t.id=s.task_id
+            WHERE {scope}""", args).fetchone()
 
         photos = [{**dict(r), "thumb": f"/files/{r['id']}?s=t", "url": f"/files/{r['id']}"}
                   for r in con.execute(f"""
@@ -879,7 +923,101 @@ def project_profile(req):
             WHERE {scope} AND t.status = 'done'
             ORDER BY closed_at DESC, t.no DESC""", (f"Durumu “{STATUS_NAMES['done']}” yaptı%", *args))]
     return {"project": dict(project), "stats": dict(stats), "tasks": tasks, "photos": photos,
-            "warranties": warranties, "documents": documents}
+            "warranties": warranties, "documents": documents, "satisfaction": dict(satisfaction)}
+
+
+@route("GET", r"/api/projects/(?P<pid>\w+)/locations")
+def project_locations(req):
+    pid = req.match["pid"]
+    with req.con:
+        req.con.execute("BEGIN")
+        visible_project(req, pid)
+        locations = [dict(r) for r in req.con.execute(
+            "SELECT * FROM locations WHERE project_id=? ORDER BY name COLLATE NOCASE, id", (pid,))]
+    return {"locations": locations}
+
+
+def location_or_none(con, pid, lid):
+    if lid is None or lid == "":
+        return None
+    if not isinstance(lid, str) or not con.execute(
+            "SELECT 1 FROM locations WHERE id=? AND project_id=?", (lid, pid)).fetchone():
+        raise ApiError(400, "bad_location", "Bu müşteriye ait bir lokasyon seç.")
+    return lid
+
+
+def location_values(con, pid, body, previous=None):
+    values = {key: previous[key] for key in LOCATION_FIELDS} if previous else {}
+    if "parent_id" in body or not previous:
+        values["parent_id"] = location_or_none(con, pid, body.get("parent_id"))
+        if previous and values["parent_id"] and con.execute("""WITH RECURSIVE tree(id) AS (
+            SELECT ? UNION SELECT l.id FROM locations l JOIN tree ON l.parent_id=tree.id
+        ) SELECT 1 FROM tree WHERE id=?""", (previous["id"], values["parent_id"])).fetchone():
+            raise ApiError(400, "location_cycle", "Üst lokasyon olarak kendisini veya alt lokasyonunu seçemezsin.")
+    if "kind" in body or not previous:
+        if body.get("kind") not in ("şube", "bina", "blok", "bölüm"):
+            raise ApiError(400, "bad_kind", "Lokasyon türü şube, bina, blok veya bölüm olmalı.")
+        values["kind"] = body["kind"]
+    for key, limit in (("name", 120), ("address", 200), ("notes", 1000)):
+        if key in body or not previous:
+            value = text_field(body, key, key == "name", limit)
+            if re.search(r"[\ud800-\udfff]", value):
+                raise ApiError(400, "bad_field", "Lokasyon metninde geçersiz karakter var.")
+            values[key] = value
+    if "lat" in body or "lng" in body or not previous:
+        if any(isinstance(body.get(key), bool) for key in ("lat", "lng")):
+            raise ApiError(400, "bad_gps", "Enlem ve boylam sayı olmalı.")
+        values["lat"], values["lng"] = _coords(body)
+    return values
+
+
+def change_location(req, action):
+    con, pid = req.con, req.match["pid"]
+    lid = req.match.get("lid") or db.new_id()
+    with db.tx(con):
+        visible_project(req, pid)
+        previous = None
+        if action != "location_created":
+            previous = con.execute("SELECT * FROM locations WHERE project_id=? AND id=?", (pid, lid)).fetchone()
+            if previous is None:
+                raise ApiError(404, "not_found", "Lokasyon bulunamadı.")
+        need_customers(req)
+        if action == "location_deleted":
+            if con.execute("SELECT 1 FROM tasks WHERE location_id=?", (lid,)).fetchone():
+                raise ApiError(409, "location_in_use", "Bu lokasyonda iş olduğu için silinemez.")
+            if con.execute("SELECT 1 FROM locations WHERE parent_id=?", (lid,)).fetchone():
+                raise ApiError(409, "location_has_children", "Önce alt lokasyonları taşı veya sil.")
+            con.execute("DELETE FROM locations WHERE id=?", (lid,))
+            values = {}
+        else:
+            values = location_values(con, pid, req.json(), previous)
+            if action == "location_created":
+                con.execute("""INSERT INTO locations(id,project_id,parent_id,kind,name,address,lat,lng,notes,created_at)
+                    VALUES(:id,:project_id,:parent_id,:kind,:name,:address,:lat,:lng,:notes,:created_at)""",
+                    dict(values, id=lid, project_id=pid, created_at=db.now()))
+            else:
+                con.execute("""UPDATE locations SET parent_id=:parent_id,kind=:kind,name=:name,address=:address,
+                    lat=:lat,lng=:lng,notes=:notes WHERE id=:id""", dict(values, id=lid))
+        changes = [(label, previous[key] if previous else None, values.get(key))
+                   for key, label in LOCATION_FIELDS.items()]
+        audit.record(con, req.user["id"], action, lid, values.get("name") or previous["name"], changes)
+    req.publish({"type": "refresh"})
+    return {"id": lid}
+
+
+@route("POST", r"/api/projects/(?P<pid>\w+)/locations")
+def create_location(req):
+    return change_location(req, "location_created")
+
+
+@route("PATCH", r"/api/projects/(?P<pid>\w+)/locations/(?P<lid>\w+)")
+def update_location(req):
+    return change_location(req, "location_updated")
+
+
+@route("DELETE", r"/api/projects/(?P<pid>\w+)/locations/(?P<lid>\w+)")
+def delete_location(req):
+    return change_location(req, "location_deleted")
 
 
 @route("POST", "/api/projects")
@@ -909,7 +1047,7 @@ def _coords(body):
     try:
         lat = float(lat) if lat not in (None, "") else None
         lng = float(lng) if lng not in (None, "") else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ApiError(400, "bad_gps", "Enlem ve boylam sayı olmalı.")
     if (lat is None) != (lng is None):
         raise ApiError(400, "bad_gps", "Enlem ve boylam birlikte girilmeli.")
@@ -1050,10 +1188,12 @@ def update_settings(req):
 # ---------- işler ----------
 
 def insert_task(con, user, project_id: str, title: str, due: str | None = None, priority="normal",
-                assignee_id: str | None = "self", skill_id: str | None = None) -> dict:
+                assignee_id: str | None = "self", skill_id: str | None = None, location_id=None) -> dict:
     vis = perms.visible_project_ids(con, user)
-    if not con.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() or (vis is not None and project_id not in vis):
+    if (not isinstance(project_id, str) or (vis is not None and project_id not in vis)
+            or not con.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone()):
         raise ApiError(400, "bad_project", "Müşteri bulunamadı.")
+    location_id = location_or_none(con, project_id, location_id)
     no = db.next_task_no(con)
     untitled = 0
     if not title:
@@ -1064,10 +1204,10 @@ def insert_task(con, user, project_id: str, title: str, due: str | None = None, 
     tid = db.new_id()
     ts = db.now()
     con.execute("""INSERT INTO tasks(id, no, project_id, title, untitled, status, assignee_id, due, priority,
-                   created_by, created_at, updated_at, skill_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   created_by, created_at, updated_at, skill_id, location_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (tid, no, project_id, title, untitled, "progress" if assignee_id else "open",
                  assignee_id, due or (date.today() + timedelta(days=3)).isoformat(),
-                 priority, user["id"], ts, ts, skill_or_none(con, skill_id)))
+                 priority, user["id"], ts, ts, skill_or_none(con, skill_id), location_id))
     return {"id": tid, "no": no}
 
 
@@ -1092,7 +1232,8 @@ def scheduled_jobs(con, today):
             assignee = row["assignee_id"]
             if not perms.can_assign_to(con, actor, assignee):
                 assignee = None
-            job = insert_task(con, actor, row["project_id"], row["title"], today, row["priority"], assignee, row["skill_id"])
+            job = insert_task(con, actor, row["project_id"], row["title"], today, row["priority"], assignee,
+                              row["skill_id"], row["location_id"])
             copy_checklist(con, row["id"], job["id"])
             con.execute("UPDATE tasks SET strict_close=? WHERE id=?", (row["strict_close"], job["id"]))
             log(con, job["id"], actor["id"], f"Planlı bakım oluşturuldu · {wo(row['no'])}")
@@ -1182,7 +1323,7 @@ def create_task(req):
         if assignee != "self" and not perms.can_assign_to(req.con, req.user, assignee):
             raise ApiError(403, "forbidden", "Bu kişiye iş atama yetkin yok.")
         t = insert_task(req.con, req.user, body.get("project_id"), text_field(body, "title", False, 160), due, priority,
-                        assignee, body.get("skill_id"))
+                        assignee, body.get("skill_id"), body.get("location_id"))
         if body.get("source"):
             source = get_task(req, text_field(body, "source"), for_write=True)
             if req.user["role"] == "field":
@@ -1218,6 +1359,11 @@ def update_task(req):
         if "version" in body and body["version"] != t["version"]:
             raise ApiError(409, "conflict", "Bu iş sen bakarken başka biri tarafından değiştirildi. Güncel hali yüklendi; değişikliğini tekrar yap.")
         msgs = []
+        if "location_id" in body:
+            lid = location_or_none(con, t["project_id"], body["location_id"])
+            if lid != t["location_id"]:
+                con.execute("UPDATE tasks SET location_id=? WHERE id=?", (lid, t["id"]))
+                msgs.append("İş lokasyonunu değiştirdi" if lid else "İş lokasyonunu kaldırdı")
         if any(k in body for k in ("warranty", "repeat_days", "strict_close")):
             if user["role"] == "field":
                 raise ApiError(403, "forbidden", "Planlama yetkin yok.")
@@ -1585,13 +1731,17 @@ def _link_photo(req, q, ptype, digest, existing, meta, device, photo_id):
     con, user = req.con, req.user
     with db.tx(con):
         if q.get("new_task") == "1":
-            t = insert_task(con, user, q.get("project_id"), (q.get("title") or "").strip()[:160])
+            t = insert_task(con, user, q.get("project_id"), (q.get("title") or "").strip()[:160],
+                            location_id=q.get("location_id"))
             task_id = t["id"]
             log(con, task_id, user["id"], "Fotoğraftan iş oluşturdu" + ("" if q.get("title") else " (başlık girilmedi)"))
         else:
             task_id = get_task(req, q.get("task_id", ""), for_write=True)["id"]
-        trow = con.execute("SELECT project_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        trow = con.execute("""SELECT t.project_id, l.name, l.lat, l.lng FROM tasks t
+                              LEFT JOIN locations l ON l.id=t.location_id WHERE t.id=?""", (task_id,)).fetchone()
         prow = con.execute("SELECT * FROM projects WHERE id = ?", (trow["project_id"],)).fetchone()
+        place = trow if trow["lat"] is not None else prow
+        place_name = trow["name"] if place is trow else prow["short"]
         warning, geocode = None, False
 
         duplicate = False
@@ -1604,8 +1754,8 @@ def _link_photo(req, q, ptype, digest, existing, meta, device, photo_id):
             if lat is None and device:
                 lat, lng, acc, src = device[0], device[1], device[2], "device"
             if lat is None:
-                if prow["lat"] is not None:
-                    lat, lng, src = prow["lat"], prow["lng"], "project"
+                if place["lat"] is not None:
+                    lat, lng, src = place["lat"], place["lng"], "project"
                 else:
                     src = "none"
             con.execute("""INSERT INTO photos(id, sha256, path, thumb_path, mime, width, height, taken_at, lat, lng,
@@ -1614,16 +1764,16 @@ def _link_photo(req, q, ptype, digest, existing, meta, device, photo_id):
                          meta.get("taken_at") or db.now(), lat, lng, src, acc, user["id"], db.now()))
             if src in ("exif", "device"):
                 geocode = True
-                if prow["lat"] is None:
+                if place["lat"] is None:
                     # müşterinin konumu yoksa ilk konumlu fotoğraf müşterinin konumu olur
                     con.execute("UPDATE projects SET lat = ?, lng = ?, location_source = 'photo' WHERE id = ?",
                                 (round(lat, 6), round(lng, 6), prow["id"]))
                     log(con, task_id, user["id"], f"Müşteri konumu bu fotoğraftan alındı ({prow['short']})")
                 else:
-                    d = geo.distance_m(prow["lat"], prow["lng"], lat, lng)
+                    d = geo.distance_m(place["lat"], place["lng"], lat, lng)
                     if d > geo.FAR_METERS:
-                        warning = f"Fotoğraf {prow['short']} konumundan {geo.fmt_distance(d)} uzakta çekilmiş. Doğru müşteriyi mi seçtin?"
-                        log(con, task_id, user["id"], f"Uyarı: fotoğraf müşteri konumundan {geo.fmt_distance(d)} uzakta")
+                        warning = f"Fotoğraf {place_name} konumundan {geo.fmt_distance(d)} uzakta çekilmiş. Seçimini kontrol et."
+                        log(con, task_id, user["id"], f"Uyarı: fotoğraf iş konumundan {geo.fmt_distance(d)} uzakta")
         automation = {"moved": False, "message": None}
         if not duplicate:
             con.execute("INSERT INTO task_photos(task_id, photo_id, type, created_at) VALUES (?,?,?,?)",
@@ -1894,8 +2044,10 @@ def _track_gone():
 def _active_share(con, sid, now):
     row = con.execute("""SELECT s.id, s.task_id, s.token_hash, s.expires_at, s.show_photos, t.no, t.title,
                                 t.status, t.due, t.public_note, p.client, p.name AS site,
+                                l.name AS location_name,
                                 EXISTS(SELECT 1 FROM signatures WHERE task_id=t.id) AS signed
                          FROM share_links s JOIN tasks t ON t.id=s.task_id JOIN projects p ON p.id=t.project_id
+                         LEFT JOIN locations l ON l.id=t.location_id
                          WHERE s.id=? AND s.revoked_at IS NULL AND s.expires_at>? AND t.deleted_at IS NULL""",
                       (sid, now)).fetchone()
     if not row:
@@ -1907,21 +2059,31 @@ def _track_photo_signature(sid, pid, expiry):
     return hmac.new(_TRACK_PHOTO_KEY, f"{sid}.{pid}.{expiry}".encode(), hashlib.sha256).hexdigest()
 
 
-@route("POST", "/api/takip", auth_required=False)
-def track_task(req):
-    _track_limit(req)
-    ticket = req.json().get("ticket")
+def _verified_share(con, ticket, timestamp):
     match = _TRACK_TICKET.fullmatch(ticket) if isinstance(ticket, str) else None
     if not match:
         raise _track_gone()
     sid, token = match.groups()
-    digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    row = _active_share(con, sid, timestamp)
+    if not hmac.compare_digest(row["token_hash"], hashlib.sha256(token.encode("ascii")).hexdigest()):
+        raise _track_gone()
+    return row
+
+
+def rating_data(row):
+    scores = {key: row[key] for key in RATING_FIELDS}
+    return {**scores, "average": sum(scores.values()) / 4, "comment": row["comment"], "updated_at": row["updated_at"]}
+
+
+@route("POST", "/api/takip", auth_required=False)
+def track_task(req):
+    _track_limit(req)
+    ticket = req.json().get("ticket")
     with db.tx(req.con):
         now = datetime.now(timezone.utc)
         timestamp = now.isoformat(timespec="seconds")
-        row = _active_share(req.con, sid, timestamp)
-        if not hmac.compare_digest(row["token_hash"], digest):
-            raise _track_gone()
+        row = _verified_share(req.con, ticket, timestamp)
+        sid = row["id"]
         photos = []
         if row["show_photos"]:
             expiry = min(int(now.timestamp()) + _TRACK_PHOTO_SECONDS,
@@ -1934,9 +2096,77 @@ def track_task(req):
                 sig = _track_photo_signature(sid, pid, expiry)
                 photos.append(f"/api/takip/foto/{pid}?l={sid}&e={expiry}&sig={sig}")
         req.con.execute("UPDATE share_links SET views=views+1, last_seen_at=? WHERE id=?", (timestamp, sid))
-    return {"no": wo(row["no"]), "title": row["title"], "client": row["client"], "site": row["site"],
+        done = row["status"] == "done"
+        rating = req.con.execute("SELECT * FROM satisfaction WHERE share_id=?", (sid,)).fetchone() if done else None
+    result = {"no": wo(row["no"]), "title": row["title"], "client": row["client"], "site": row["site"],
             "status": STATUS_NAMES[row["status"]], "due": row["due"], "public_note": row["public_note"],
-            "photos": photos, "delivery_url": "#teslim-belgesi" if row["status"] == "done" and row["signed"] else None}
+            "photos": photos, "delivery_url": "#teslim-belgesi" if done and row["signed"] else None}
+    if done:
+        result["rating"] = rating_data(rating) if rating else None
+    if row["location_name"]:
+        result["location_name"] = row["location_name"]
+    return result
+
+
+def notify_low_rating(con, share, rating):
+    sid = share["id"]
+    if rating["average"] > 2 and all(rating[key] > 1 for key in RATING_FIELDS):
+        con.execute("DELETE FROM notices WHERE rating_id=?", (sid,))
+        return
+    t = con.execute("SELECT * FROM tasks WHERE id=?", (share["task_id"],)).fetchone()
+    assignee = con.execute("SELECT id,role,lead_id FROM users WHERE id=?", (t["assignee_id"],)).fetchone()
+    recipients = [r["id"] for r in con.execute("SELECT id,role,lead_id FROM users WHERE active=1")
+                  if perms.can_receive_rating_notice(con, r, t, assignee)]
+    if not recipients:
+        return
+    con.execute("""INSERT OR IGNORE INTO notices(id,title,message,due,require_ack,created_at,rating_id)
+        VALUES(?,?,?,?,0,?,?)""", (db.new_id(), "Düşük müşteri puanı",
+        f"{wo(t['no'])} için düşük müşteri puanı verildi.", int(time.time()), rating["updated_at"], sid))
+    nid = con.execute("SELECT id FROM notices WHERE rating_id=?", (sid,)).fetchone()["id"]
+    con.executemany("INSERT OR IGNORE INTO recipients(notice_id,user_id) VALUES(?,?)",
+                    [(nid, uid) for uid in recipients])
+
+
+@route("POST", "/api/takip/puan", auth_required=False)
+def track_rating(req):
+    _track_limit(req)
+    body = req.json()
+    with db.tx(req.con):
+        now = datetime.now(timezone.utc)
+        share = _verified_share(req.con, body.get("ticket"), now.isoformat(timespec="seconds"))
+        if share["status"] != "done":
+            raise ApiError(409, "task_not_done", "İş tamamlandığında değerlendirme yapabilirsin.")
+        for key in RATING_FIELDS:
+            if type(body.get(key)) is not int or not 1 <= body[key] <= 5:
+                raise ApiError(400, "bad_rating", f"{RATING_LABELS[key]} için 1 ile 5 arasında bir puan seç.")
+        comment = body.get("comment", "")
+        if not isinstance(comment, str) or len(comment) > 1000 or re.search(r"[\ud800-\udfff]", comment):
+            raise ApiError(400, "bad_comment", "Yorum en fazla 1000 karakterlik bir metin olmalı.")
+        values = {key: body[key] for key in RATING_FIELDS}
+        rating = rating_data(dict(values, comment=comment.strip(), updated_at=now.isoformat(timespec="microseconds")))
+        req.con.execute("""INSERT INTO satisfaction(share_id,service,staff,timeliness,overall,comment,updated_at)
+            VALUES(:share_id,:service,:staff,:timeliness,:overall,:comment,:updated_at)
+            ON CONFLICT(share_id) DO UPDATE SET service=excluded.service,staff=excluded.staff,
+            timeliness=excluded.timeliness,overall=excluded.overall,comment=excluded.comment,updated_at=excluded.updated_at""",
+            dict(rating, share_id=share["id"]))
+        notify_low_rating(req.con, share, rating)
+    req.publish({"type": "task", "id": share["task_id"]})
+    return {"rating": rating}
+
+
+@route("GET", "/api/admin/satisfaction")
+def low_ratings(req):
+    need_manager(req)
+    where, params = perms.task_filter(req.con, req.user)
+    rows = req.con.execute(f"""SELECT t.id AS task_id, t.no, t.title, p.client, p.name AS site,
+        r.service, r.staff, r.timeliness, r.overall, r.comment, r.updated_at
+        FROM satisfaction r JOIN share_links s ON s.id=r.share_id JOIN tasks t ON t.id=s.task_id
+        JOIN projects p ON p.id=t.project_id
+        WHERE {where} AND (r.service+r.staff+r.timeliness+r.overall<=8 OR
+            MIN(r.service,r.staff,r.timeliness,r.overall)=1)
+        ORDER BY r.updated_at DESC, r.share_id LIMIT 20""", params)
+    return {"ratings": [{**rating_data(r), "task_id": r["task_id"], "no_label": wo(r["no"]),
+                         "title": r["title"], "customer": r["client"] or r["site"]} for r in rows]}
 
 
 @route("GET", r"/api/takip/foto/(?P<pid>\w+)", auth_required=False)

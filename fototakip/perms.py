@@ -185,3 +185,9 @@ def can_notify(actor, recipient):
     if actor["id"] == recipient["id"] or RANK[actor["role"]] <= RANK[recipient["role"]]:
         return False
     return is_admin(actor) or (actor["role"] == "lead" and recipient["lead_id"] == actor["id"])
+
+
+def can_receive_rating_notice(con, user, task, assignee):
+    """Sorumlunun üstleri: ekip lideri, yöneticiler ve sahipler; havuzda yönetici ve sahip."""
+    return can_see_task(con, user, task) and (
+        can_notify(user, assignee) if assignee else is_admin(user))
