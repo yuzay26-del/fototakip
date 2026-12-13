@@ -99,6 +99,78 @@ class Android(unittest.TestCase):
             self.assertFalse(con.execute("SELECT 1 FROM sessions").fetchone())
             self.assertTrue(con.execute("SELECT 1 FROM tasks").fetchone())
 
+    # ---- FT-006 ----
+    def test_cleanup_keeps_only_active_copy(self):
+        """Arka arkaya geri yüklemelerde diskte yalnızca etkin kopya kalır, kök veriler bir kez temizlenir."""
+        self.login()
+        storage.snapshot(self.cfg)
+        for _ in range(3):
+            storage.PENDING.touch()
+            storage.restore()
+            self.assertEqual(storage.ERROR, "")
+            storage.cleanup_previous()
+            self.assertEqual(list(self.root.glob("restored-*")), [storage.active()])
+            self.assertFalse((self.root/"previous").exists())
+        self.assertFalse((self.root/"fototakip.db").exists())
+
+    def test_cleanup_keeps_original_when_restore_did_not_switch(self):
+        self.login()
+        (self.root/"previous").write_text("original")  # geri yükleme yarıda kalmış: 'current' yok
+        storage.cleanup_previous()
+        self.assertTrue((self.root/"fototakip.db").exists(), "Etkin olan özgün veri silinmemeli")
+        self.assertFalse((self.root/"previous").exists())
+
+    def test_import_needs_device_and_owner(self):
+        self.assertEqual(self.call("/api/admin/import", {}, Cookie="")[0], 403)
+        self.assertEqual(self.call("/api/admin/import", {}, Cookie="gate=wrong")[0], 403)
+        self.login()
+        status, data = self.call("/api/login", {"username": "yonetici2", "password": seed.STRONG_PASSWORD})
+        self.assertEqual(status, 200)
+        manager = {"Authorization": "Bearer " + json.loads(data)["token"]}
+        (self.root/"incoming.zip").write_bytes(b"x")
+        self.assertEqual(self.call("/api/admin/import", {}, **manager)[0], 403)
+        self.assertEqual(self.call("/api/admin/import", {}, Authorization="")[0], 401)
+        self.assertFalse(storage.PENDING.exists())
+
+    def test_apk_runtime_layout(self):
+        """runtime.zip düzeni: boot.py, storage.py, lan.py, fototakip/ ve web/ aynı klasörde (0.7.0 çökmesi)."""
+        import subprocess
+        import sys
+        import time
+        import urllib.request
+        repo = Path(__file__).resolve().parent.parent
+        app, data = self.root/"app", self.root/"data"
+        app.mkdir()
+        data.mkdir()
+        for name in ("boot.py", "storage.py", "lan.py"):
+            shutil.copy(repo/"android"/name, app/name)
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(repo/"fototakip", app/"fototakip", ignore=ignore)
+        shutil.copytree(repo/"web", app/"web", ignore=ignore)
+        env = {**os.environ, "FT_DATA": str(data), "FT_KEY": "apk-gate", "PYTHONDONTWRITEBYTECODE": "1"}
+        env.pop("PYTHONPATH", None)
+        proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, '.'); import boot; boot.run()"],
+                                cwd=app, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # hata: data/error
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 30
+        while not (data/"ready").exists() and not (data/"error").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse((data/"error").exists(), (data/"error").read_text() if (data/"error").exists() else "")
+        port, code = ((data/"ready").read_text().split() + [""])[:2]
+        self.assertTrue(code, "Boş kurulumda kurulum kodu üretilmeli")
+        def get(path):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Cookie": "gate=apk-gate"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read()
+        status, page = get("/")
+        self.assertEqual(status, 200)
+        self.assertIn(b"app.js", page)
+        self.assertEqual(get("/palettes.json")[0], 200)
+        self.assertTrue(json.loads(get("/api/health")[1])["needs_setup"])
+        (data/"stop").touch()
+        self.assertEqual(proc.wait(timeout=15), 0)
+        self.assertFalse((data/"stop").exists())
+
     def test_new_phone(self):
         with tempfile.TemporaryDirectory() as old:
             cfg = server.Config(data_dir=old)

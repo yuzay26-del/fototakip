@@ -2,7 +2,9 @@
 
 Saha teknisyenleri için fotoğraf tabanlı iş takibi. Her iş bir fotoğrafla açılır ("önce") ve bir fotoğrafla kapanır ("sonra"). Yönetici iki fotoğrafı karşılaştırır, onaylar ya da gerekçe yazarak geri gönderir.
 
-**Durum: v1.1.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+**Durum: v1.2.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+
+1.2.0 ile silinen işler önce **çöp kutusuna** gider: Yönetim → Sistem → Çöp kutusu bölümünden saklama süresi (varsayılan 30 gün) içinde geri alınabilir. Silme bildiriminde "Geri al" düğmesi de vardır. Süre dolunca iş, fotoğrafları ve imzasıyla birlikte kendiliğinden kalıcı silinir. Kalıcı silmeyi ve saklama süresini yalnızca sahip yönetir.
 
 1.1.0 ile Profil → Açık oturumlar bölümünden tek tek veya toplu uzaktan çıkış yapılabilir. Android Drive yedekleri parola ile şifrelenir. Güncellemeden önce eski sürümde bekleyen fotoğrafları gönderin. Sahibi kayıtlı olmayan eski kuyruk öğeleri silinmez ve kendiliğinden gönderilmez.
 
@@ -220,7 +222,7 @@ Uç noktalar, tablo erişimleri ve arayüz çağrıları koddan otomatik çıkar
 - Canlı güncellemede her değişiklik tüm listeyi yeniden yükler. Yüzlerce işe kadar sorun çıkarmaz.
 - Malzeme/parça ve sahada geçen süre takibi henüz yok.
 - Harita şimdilik sokak haritası; uydu görüntüsü yok (ücretsiz ve kullanım şartları uygun bir kaynak gerekiyor).
-- Silinen bir işin fotoğrafları ve imzası sunucudan da silinir; geri getirmenin tek yolu yedektir.
+- Silinen iş saklama süresi boyunca çöp kutusunda kalır ve geri alınabilir. Süre dolunca ya da sahip kalıcı silince fotoğrafları ve imzası sunucudan da silinir; bundan sonra geri getirmenin tek yolu yedektir.
 
 ## Lisans
 

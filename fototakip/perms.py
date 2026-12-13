@@ -23,6 +23,11 @@ TASK_RULES = {
 }
 
 
+def can_use_trash(con, user) -> bool:
+    """Çöpü görme ve geri yükleme: iş silme hakkı olan."""
+    return task_right(con, user["role"], "delete")
+
+
 def task_right(con, role, action):
     return role == "owner" or (role in TASK_RULES[action] and
         db.setting(con, f"task_right.{role}.{action}", "1") == "1")
@@ -55,17 +60,28 @@ def team_ids(con, user) -> set[str]:
 
 
 def task_filter(con, user) -> tuple[str, list]:
-    """tasks tablosu (t takma adıyla) için WHERE parçası."""
+    """tasks tablosu (t takma adıyla) için WHERE parçası. Çöp kutusundaki işler hiçbir listeye girmez."""
     if is_admin(user):
-        return "1=1", []
+        return "t.deleted_at IS NULL", []
     if user["role"] == "lead":
         ids = sorted(team_ids(con, user))
         marks = ",".join("?" * len(ids))
-        return f"(t.assignee_id IS NULL OR t.assignee_id IN ({marks}) OR t.created_by = ?)", [*ids, user["id"]]
-    return "t.assignee_id = ?", [user["id"]]
+        return (f"t.deleted_at IS NULL AND (t.assignee_id IS NULL OR t.assignee_id IN ({marks}) OR t.created_by = ?)",
+                [*ids, user["id"]])
+    return "t.deleted_at IS NULL AND t.assignee_id = ?", [user["id"]]
+
+
+def in_trash(t) -> bool:
+    try:
+        return bool(t["deleted_at"])
+    except (IndexError, KeyError):  # sütunu seçmeyen sorgu: çağıran sorumlu, burada görünür say
+        return False
 
 
 def can_see_task(con, user, t) -> bool:
+    """Çöp kutusundaki iş kimse için 'görünür' değildir; geri yükleme yalnızca çöp kutusu uçlarından yapılır."""
+    if in_trash(t):
+        return False
     if is_admin(user):
         return True
     if user["role"] == "lead":
@@ -103,7 +119,8 @@ def visible_project_ids(con, user) -> set[str] | None:
     """None = hepsi. Teknisyen yalnızca kendi işlerinin müşterilerini görür."""
     if user["role"] in ("owner", "manager", "lead"):
         return None
-    return {r[0] for r in con.execute("SELECT DISTINCT project_id FROM tasks WHERE assignee_id = ?", (user["id"],))}
+    return {r[0] for r in con.execute(
+        "SELECT DISTINCT project_id FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL", (user["id"],))}
 
 
 def can_manage_customers(user) -> bool:
@@ -158,7 +175,7 @@ def event_for(con, user, ev: dict) -> dict:
     """
     if ev.get("type") != "task" or is_admin(user):
         return ev
-    t = con.execute("SELECT assignee_id, created_by FROM tasks WHERE id = ?", (ev.get("id"),)).fetchone()
+    t = con.execute("SELECT assignee_id, created_by, deleted_at FROM tasks WHERE id = ?", (ev.get("id"),)).fetchone()
     if t is not None and can_see_task(con, user, t):
         return ev
     return {"type": "refresh"}

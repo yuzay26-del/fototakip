@@ -364,9 +364,48 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(self._photos_on_disk(pid))
         self.assertTrue(os.path.isfile(sig))
         self.assertEqual(mgr.call("DELETE", f"/api/tasks/{tid}")[0], 200)
+        # 1.2.0: önce çöp kutusuna gider; dosyalar geri alınabilmesi için durur
+        self.assertTrue(self._photos_on_disk(pid), "Çöpteki işin fotoğrafı saklama süresince durmalı")
+        self.assertTrue(os.path.isfile(sig))
+        self.assertEqual(mgr.call("DELETE", f"/api/trash/{tid}")[0], 200)
         self.assertEqual(mgr.call("GET", f"/files/{pid}")[0], 404)
-        self.assertEqual(self._photos_on_disk(pid), [], "Silinen işin fotoğraf dosyaları diskte kalmamalı")
-        self.assertFalse(os.path.isfile(sig), "Silinen işin imza dosyası diskte kalmamalı")
+        self.assertEqual(self._photos_on_disk(pid), [], "Kalıcı silinen işin fotoğraf dosyaları diskte kalmamalı")
+        self.assertFalse(os.path.isfile(sig), "Kalıcı silinen işin imza dosyası diskte kalmamalı")
+
+    def test_trash_auto_purge_after_retention(self):
+        from datetime import datetime, timedelta, timezone
+        from fototakip import api, db
+        mgr = self.c("yonetici")
+        p = self.project(mgr.boot(), "Kadıköy")
+        _, old = mgr.call("POST", f"/api/photos?type=before&new_task=1&project_id={p['id']}&title=Eski", raw=JPEG_A + b"cop-eski")
+        _, new = mgr.call("POST", f"/api/photos?type=before&new_task=1&project_id={p['id']}&title=Yeni", raw=JPEG_A + b"cop-yeni")
+        for r in (old, new):
+            self.assertEqual(mgr.call("DELETE", f"/api/tasks/{r['task_id']}")[0], 200)
+        cfg = self.server.cfg
+        con = db.connect(cfg.db_path)
+        try:
+            when = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat(timespec="seconds")
+            with db.tx(con):
+                con.execute("UPDATE tasks SET deleted_at = ? WHERE id = ?", (when, old["task_id"]))
+            # sunucunun bakım iş parçacığı da aynı anda temizleyebilir; sonuç durumu aşağıda denetlenir
+            self.assertIn(api.purge_trash(cfg, con), (0, 1))
+            self.assertEqual(api.purge_trash(cfg, con), 0, "İkinci çalıştırma bir şey silmemeli")
+            ids = {r[0] for r in con.execute("SELECT id FROM tasks")}
+        finally:
+            con.close()
+        self.assertNotIn(old["task_id"], ids)
+        self.assertIn(new["task_id"], ids, "Süresi dolmayan iş çöpte kalmalı")
+        self.assertEqual(self._photos_on_disk(old["photo_id"]), [])
+        self.assertTrue(self._photos_on_disk(new["photo_id"]))
+        # yerel saat dilimiyle verilen 'şimdi' de aynı sonucu vermeli (metin karşılaştırması UTC'de)
+        later = datetime.now(timezone(timedelta(hours=3))) + timedelta(days=29)
+        con = db.connect(cfg.db_path)
+        try:
+            self.assertEqual(api.purge_trash(cfg, con, later), 0)
+            self.assertGreaterEqual(api.purge_trash(cfg, con, later + timedelta(days=2)), 1)
+            self.assertIsNone(con.execute("SELECT 1 FROM tasks WHERE id = ?", (new["task_id"],)).fetchone())
+        finally:
+            con.close()
 
     def test_shared_photo_survives_until_last_link_removed(self):
         mgr = self.c("yonetici")

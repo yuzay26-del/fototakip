@@ -198,6 +198,7 @@ def build(R, raw):
            'duplicateJob': 'ui.sheet', 'bulk': 'ui.board',
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
            'item': 'ui.board', 'taskRight': 'ui.admin',
+           'loadTrash': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
            'unlink': 'ui.sheet', 'comment': 'ui.sheet', 'ckAdd': 'ui.sheet', 'ckDel': 'ui.sheet', 'proof': 'ui.sheet', 'approve': 'ui.sheet',

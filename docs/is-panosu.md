@@ -4,7 +4,7 @@ Açık işler ve bekleyen kararlar listesi. Bağlayıcı bir çalışma kuralı 
 
 **Etiketler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** sahibin kararı gerekir
 
-Son denetim: **1.1.0** (`0dfa7c1`). 62 Python testi iki modda da geçiyor, `BackupCipherTest` geçiyor, `android/build.sh` temiz bir Linux ortamında, sıfırdan indirilen bağımlılıklarla APK üretiyor.
+Son denetim: **1.2.0**. 80 Python testi geçiyor (Linux, Python 3.14). 1.2.0 çöp kutusunu (yol haritası 49) ve FT-006 testlerini getirdi. Şema sürümü 7: 1.1.0 yedekleri ve telefondaki veriler açılışta kendiliğinden göç eder.
 
 ## Sahibin kararları
 
@@ -24,13 +24,10 @@ Son denetim: **1.1.0** (`0dfa7c1`). 62 Python testi iki modda da geçiyor, `Back
 `android/build.sh` depodan APK üretiyor (burada denendi). CI'da `android` işi var: `BackupCipherTest` çalışıyor, APK test anahtarıyla derleniyor ve 7 gün saklanan bir çıktı olarak yükleniyor. JavaScript denetimi artık `web/` altındaki bütün `.js` dosyalarını kapsıyor (`imza.js` daha önce denetlenmiyordu).
 **Kalan kabul kriteri:** `main` üzerindeki CI çalışmasının yeşil olması (dalda yeşildi).
 
-### FT-006 · T · Android testlerinin eksikleri
-**Durum:** Hazır
-`tests/test_android.py` 1.0.0'da geldi: yerel ağ, tünel geçidi, günlük ve dış yedek, yeni telefon, bozuk ZIP.
-**Kabul:**
-- `storage.cleanup_previous()` için test: başarılı geri yüklemeden sonra en fazla bir önceki kopya kalıyor, `original` korunuyor.
-- `/api/admin/import`: cihaz çerezi olmadan 403, kurulum bittikten sonra sahip olmayan kullanıcıyla 403 ya da 401.
-- Python dosyalarının yanında `web/` olmayan APK düzeni (0.7.0'daki çökme bu yüzden olmuştu).
+### FT-014 · S · Çöp kutusu: telefonda kanıt
+**Durum:** Telefon testi bekliyor
+1.2.0 sunucu ve arayüz testleriyle geldi.
+**Kabul:** Telefonda bir iş silindi, bildirimdeki "Geri al" ile ve Sistem → Çöp kutusu bölümünden geri alındı; sahip hesabıyla kalıcı silindi. Ekran görüntüsü 390 px genişlikte taşmıyor.
 
 ### FT-007 · Y · APK'yı Releases'a taşı
 **Durum:** Engelli (FT-002)
@@ -56,4 +53,5 @@ APK ve kaynak zip `apk-v0.8.0` dalına commit'lenmiş. Dikkat: `android/build.sh
 | FT-009 | Yol haritası madde 1 (klavye) | 0.8.0'da `fitKeyboard` geldi; telefonda kanıt FT-008 kapsamında. |
 | FT-010 | Geri yüklemeden sonra eski kopyayı temizle | 1.0.0 `storage.cleanup_previous()`. Testi FT-006'da. |
 | FT-013 | `main` için kural seti | Sahip kararı (13 Ara 2026): kural seti ve PR zorunluluğu yok, değişiklikler doğrudan `main`'e gönderiliyor. Tek otomatik kontrol CI. |
+| FT-006 | Android testlerinin eksikleri | 1.2.0: `cleanup_previous` (yalnızca etkin kopya kalıyor, geçiş olmadıysa `original` korunuyor), `/api/admin/import` (çerezsiz 403, yönetici 403, oturumsuz 401) ve `runtime.zip` düzeninde (`boot.py` + `fototakip/` + `web/`) uçtan uca açılış testi. |
 | FT-011 | QR imza çizimi yazma kilidi dışında | 1.0.0: çizim kilit dışında, bilet kilit altında yeniden doğrulanıyor. |

@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from . import __version__, ai_review, auth, db, geo, images, perms, secrets, signing, tunnel
 
@@ -457,10 +457,11 @@ def bootstrap(req):
         "SELECT us.skill_id FROM user_skills us JOIN skills s ON s.id = us.skill_id WHERE us.user_id = ? ORDER BY s.sort, s.name",
         (user["id"],))]
     me = {**user, "skills": my_skills, "perms": {"admin": perms.is_admin(user), "owner": perms.is_owner(user), "lead": user["role"] == "lead",
-                            "customers": perms.can_manage_customers(user), "roles": list(perms.creatable_roles(user))}}
+                            "customers": perms.can_manage_customers(user), "roles": list(perms.creatable_roles(user)),
+                            "trash": perms.is_admin(user) and perms.can_use_trash(con, user)}}
     return {"me": me, "users": users, "projects": projects, "skills": skills, "tasks": list(tasks.values()), "photos": photos,
             "settings": {"task_rights": perms.task_matrix(con), "auto_rule": db.setting(con, "auto_rule", "1") == "1",
-                         "ai_enabled": db.setting(con, "ai_enabled", "0") == "1",
+                         "ai_enabled": db.setting(con, "ai_enabled", "0") == "1", "trash_days": trash_days(con),
                          **{k: db.setting(con, k, "1") == "1" for k in BG_SETTINGS}},
             "server_time": db.now(), "version": __version__}
 
@@ -497,7 +498,7 @@ def search(req):
         return {"ids": []}
     like = f"%{q}%"
     rows = req.con.execute(
-        """SELECT DISTINCT t.id, t.assignee_id, t.created_by FROM tasks t
+        """SELECT DISTINCT t.id, t.assignee_id, t.created_by, t.deleted_at FROM tasks t
            LEFT JOIN comments c ON c.task_id = t.id
            LEFT JOIN task_photos tp ON tp.task_id = t.id
            LEFT JOIN annotations a ON a.photo_id = tp.photo_id
@@ -838,9 +839,14 @@ def update_project(req):
 def delete_project(req):
     need_manager(req)
     with db.tx(req.con):
-        n = req.con.execute("SELECT COUNT(*) FROM tasks WHERE project_id = ?", (req.match["pid"],)).fetchone()[0]
-        if n:
-            raise ApiError(409, "has_tasks", f"Bu müşterinin {n} işi var; silmek yerine arşivle.")
+        live, trashed = req.con.execute(
+            "SELECT COUNT(*) - COUNT(deleted_at), COUNT(deleted_at) FROM tasks WHERE project_id = ?",
+            (req.match["pid"],)).fetchone()
+        if live:
+            raise ApiError(409, "has_tasks", f"Bu müşterinin {live} işi var; silmek yerine arşivle.")
+        if trashed:
+            raise ApiError(409, "has_trashed_tasks",
+                           f"Bu müşterinin {trashed} işi çöp kutusunda. Önce çöp kutusunu boşalt ya da arşivle.")
         cur = req.con.execute("DELETE FROM projects WHERE id = ?", (req.match["pid"],))
         if not cur.rowcount:
             raise ApiError(404, "not_found", "Müşteri bulunamadı.")
@@ -885,6 +891,11 @@ def update_settings(req):
             db.set_setting(req.con, f"task_right.{role}.{action}", "1" if rule["enabled"] else "0")
         if "auto_rule" in body:
             db.set_setting(req.con, "auto_rule", "1" if body["auto_rule"] else "0")
+        if "trash_days" in body:
+            need_owner(req)
+            if type(body["trash_days"]) is not int or body["trash_days"] not in TRASH_DAYS:
+                raise ApiError(400, "trash_days", "Saklama süresi 7, 14, 30, 60 ya da 90 gün olabilir.")
+            db.set_setting(req.con, "trash_days", str(body["trash_days"]))
         for k in BG_SETTINGS:
             if k in body:
                 db.set_setting(req.con, k, "1" if body[k] else "0")
@@ -924,12 +935,13 @@ def copy_checklist(con, old, new):
 
 def scheduled_jobs(con, today):
     """Sunucu kapalı kaldıysa eski dönemleri tek bir bakım işinde birleştir."""
-    if not con.execute("SELECT 1 FROM tasks WHERE repeat_on<=?", (today,)).fetchone():
+    if not con.execute("SELECT 1 FROM tasks WHERE repeat_on<=? AND deleted_at IS NULL", (today,)).fetchone():
         return False
     changed = False
     with db.tx(con):
         for row in con.execute("""SELECT t.* FROM tasks t JOIN projects p ON t.project_id=p.id
-                WHERE t.repeat_on<=? AND t.repeat_days>0 AND t.archived=0 AND p.archived=0""", (today,)).fetchall():
+                WHERE t.repeat_on<=? AND t.repeat_days>0 AND t.archived=0 AND p.archived=0
+                AND t.deleted_at IS NULL""", (today,)).fetchall():
             actor = con.execute("SELECT * FROM users WHERE id=? AND active=1", (row["planner"],)).fetchone()
             if not actor or actor["role"] == "field" or not perms.can_see_task(con, actor, row):
                 continue
@@ -959,7 +971,7 @@ def check_closure(con, t):
         missing.append("kontrol listesi ve kanıtlar")
     if not con.execute("SELECT 1 FROM signatures WHERE task_id=?", (t["id"],)).fetchone():
         missing.append("müşteri imzası")
-    if con.execute("SELECT 1 FROM tasks WHERE parent_id=? AND status!='done'", (t["id"],)).fetchone():
+    if con.execute("SELECT 1 FROM tasks WHERE parent_id=? AND status!='done' AND deleted_at IS NULL", (t["id"],)).fetchone():
         missing.append("alt görevler")
     if missing:
         raise ApiError(409, "incomplete", "Eksik olanlar: " + ", ".join(missing))
@@ -1206,21 +1218,116 @@ def review_task(req):
 
 @route("DELETE", r"/api/tasks/(?P<tid>\w+)")
 def delete_task(req):
+    """İşi çöp kutusuna taşır. Fotoğraflar ve imza saklama süresi dolana kadar diskte kalır."""
     need_manager(req)
     with db.tx(req.con):
         t = get_task(req, req.match["tid"])
         if not perms.task_right(req.con, req.user["role"], "delete"):
             raise ApiError(403, "forbidden", "İş silme yetkin yok.")
-        pids = [r[0] for r in req.con.execute("SELECT photo_id FROM task_photos WHERE task_id = ?", (t["id"],))]
-        req.con.execute("UPDATE checklist SET proof_photo_id = NULL WHERE task_id = ?", (t["id"],))
-        req.con.execute("DELETE FROM tasks WHERE id = ?", (t["id"],))
-        names = purge_orphans(req.con, pids)
-    remove_photo_files(req.cfg, names)
+        req.con.execute("UPDATE tasks SET deleted_at = ?, deleted_by = ? WHERE id = ?", (db.now(), req.user["id"], t["id"]))
+        log(req.con, t["id"], req.user["id"], "Çöp kutusuna taşıdı")
+        touch(req.con, t["id"])
+    req.publish({"type": "task", "id": t["id"]})
+    return {"ok": True, "trash_days": trash_days(req.con)}
+
+
+TRASH_DAYS = (7, 14, 30, 60, 90)
+
+
+def trash_days(con) -> int:
     try:
-        os.remove(os.path.join(req.cfg.data_dir, "signatures", f"{t['id']}.png"))
+        n = int(db.setting(con, "trash_days", "30"))
+    except ValueError:
+        n = 30
+    return n if n in TRASH_DAYS else 30
+
+
+def purge_date(deleted_at: str, days: int) -> str:
+    return (datetime.fromisoformat(deleted_at) + timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def hard_delete_task(con, tid: str) -> list[str]:
+    """İşi ve yalnızca ona bağlı fotoğraf kayıtlarını siler (tx içinde). Silinecek dosya adlarını döner."""
+    pids = [r[0] for r in con.execute("SELECT photo_id FROM task_photos WHERE task_id = ?", (tid,))]
+    con.execute("UPDATE checklist SET proof_photo_id = NULL WHERE task_id = ?", (tid,))
+    con.execute("DELETE FROM tasks WHERE id = ?", (tid,))
+    return purge_orphans(con, pids)
+
+
+def remove_task_files(cfg, tid: str, names) -> None:
+    remove_photo_files(cfg, names)
+    try:
+        os.remove(os.path.join(cfg.data_dir, "signatures", f"{tid}.png"))
     except OSError:
         pass
+
+
+def purge_trash(cfg, con, now: datetime | None = None) -> int:
+    """Saklama süresi dolan işleri kalıcı siler. Bakım iş parçacığından dakikada bir çağrılır."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)  # deleted_at UTC; metin karşılaştırması aynı biçimde olmalı
+    cutoff = (now - timedelta(days=trash_days(con))).isoformat(timespec="seconds")
+    if not con.execute("SELECT 1 FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ? LIMIT 1", (cutoff,)).fetchone():
+        return 0
+    removed: list[tuple[str, list[str]]] = []
+    with db.tx(con):
+        for (tid,) in con.execute("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?", (cutoff,)).fetchall():
+            removed.append((tid, hard_delete_task(con, tid)))
+    for tid, names in removed:
+        remove_task_files(cfg, tid, names)
+    return len(removed)
+
+
+def need_trash(req):
+    if not perms.can_use_trash(req.con, req.user):
+        raise ApiError(403, "forbidden", "Çöp kutusu için iş silme yetkisi gerekiyor.")
+
+
+def trashed_task(req):
+    t = req.con.execute("SELECT * FROM tasks WHERE id = ? AND deleted_at IS NOT NULL", (req.match["tid"],)).fetchone()
+    if not t:
+        raise ApiError(404, "not_found", "Çöp kutusunda böyle bir iş yok.")
+    return t
+
+
+@route("GET", "/api/trash")
+def list_trash(req):
+    need_trash(req)
+    days = trash_days(req.con)
+    rows = req.con.execute(
+        """SELECT t.id, t.no, t.title, t.status, t.deleted_at, t.deleted_by, t.assignee_id,
+                  p.name AS project, (SELECT COUNT(*) FROM task_photos tp WHERE tp.task_id = t.id) AS photos
+           FROM tasks t JOIN projects p ON p.id = t.project_id
+           WHERE t.deleted_at IS NOT NULL ORDER BY t.deleted_at DESC""").fetchall()
+    items = [{"id": r["id"], "no_label": wo(r["no"]), "title": r["title"], "status": r["status"], "project": r["project"],
+              "photos": r["photos"], "deleted_at": r["deleted_at"], "deleted_by": user_name(req.con, r["deleted_by"]),
+              "assignee": user_name(req.con, r["assignee_id"]), "purge_on": purge_date(r["deleted_at"], days)}
+             for r in rows]
+    return {"items": items, "days": days, "can_purge": perms.is_owner(req.user)}
+
+
+@route("POST", r"/api/trash/(?P<tid>\w+)/restore")
+def restore_task(req):
+    need_trash(req)
+    with db.tx(req.con):
+        t = trashed_task(req)
+        if not req.con.execute("SELECT 1 FROM projects WHERE id = ?", (t["project_id"],)).fetchone():
+            raise ApiError(409, "no_project", "İşin müşterisi bulunamadı.")
+        req.con.execute("UPDATE tasks SET deleted_at = NULL, deleted_by = NULL WHERE id = ?", (t["id"],))
+        log(req.con, t["id"], req.user["id"], "Çöp kutusundan geri aldı")
+        touch(req.con, t["id"])
     req.publish({"type": "task", "id": t["id"]})
+    return {"ok": True, "id": t["id"]}
+
+
+@route("DELETE", r"/api/trash/(?P<tid>\w+)")
+def purge_task(req):
+    """Kalıcı silme geri alınamaz; yalnızca sahip yapabilir."""
+    need_owner(req)
+    with db.tx(req.con):
+        t = trashed_task(req)
+        names = hard_delete_task(req.con, t["id"])
+    remove_task_files(req.cfg, t["id"], names)
+    req.publish({"type": "trash"})
     return {"ok": True}
 
 

@@ -2,6 +2,11 @@
 
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
+## 1.2.0 uygulama durumu
+
+- **49** Çöp kutusu var. Silinen iş hiçbir listede, aramada ya da canlı olay akışında görünmez. İş silme hakkı olan yönetici Yönetim → Sistem → Çöp kutusu bölümünden işi geri alır. Silme bildiriminde "Geri al" düğmesi de var. Saklama süresi (7, 14, 30, 60 ya da 90 gün, varsayılan 30) dolunca iş fotoğrafları ve imzasıyla birlikte kendiliğinden kalıcı silinir. Kalıcı silmeyi ve süreyi yalnızca sahip yönetir. Silme ve geri alma iş geçmişine yazılır. Çöpte işi olan müşteri silinemez.
+- 49'un "yanlış işlemi geri alma" kısmı yalnızca silme için var. Alan düzenlemelerini geri alma açık.
+
 ## 1.1.0 uygulama durumu
 
 - **41 ve 58** Yeni çevrimdışı fotoğraflar kullanıcıya bağlandı. Sunucu da yükleme sırasında hesabı kontrol ediyor. Hata alan gönderimler korunuyor. Eski, sahipsiz kuyruk kayıtlarını otomatik gönderme kapatıldı. Fotoğraf dosyaları artık çevrimdışı önbellekten gösterilmiyor. Çevrimdışı iş listesi cihazda kalabildiğinden ortak cihazlarda çıkış yapın.

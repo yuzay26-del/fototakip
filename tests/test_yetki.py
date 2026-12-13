@@ -73,7 +73,8 @@ class YetkiTest(unittest.TestCase):
     def test_field_permissions(self):
         cl = self.c("saha1")
         me = cl.boot()["me"]
-        self.assertEqual(me["perms"], {"admin": False, "owner": False, "lead": False, "customers": False, "roles": []})
+        self.assertEqual(me["perms"], {"admin": False, "owner": False, "lead": False, "customers": False, "roles": [], "trash": False})
+        self.assertEqual(cl.call("GET", "/api/trash")[0], 403)
         self.assertEqual(cl.call("POST", "/api/users", {"username": "x1", "name": "X", "password": "uzun-parola"})[0], 403)
         self.assertEqual(cl.call("POST", "/api/projects", {"name": "Yeni"})[0], 403)
         self.assertEqual(cl.call("POST", "/api/skills", {"name": "Çatı"})[0], 403)
@@ -180,10 +181,83 @@ class YetkiTest(unittest.TestCase):
             self.assertEqual(owner.call("PATCH", path, {"status": "review"})[0], 200)
             self.assertEqual(manager.call("POST", path + "/review", {"decision": "approve", "reason": "Bitti"})[0], 403)
             self.assertEqual(manager.call("DELETE", path)[0], 403)
+            self.assertFalse(manager.boot()["me"]["perms"]["trash"])
+            self.assertEqual(manager.call("GET", "/api/trash")[0], 403, "Silme hakkı kapalı yönetici çöpü göremez")
         finally:
             for action in ("due", "priority", "review", "delete"):
                 self.assertEqual(change(owner, action, True), 200)
         self.assertEqual(manager.call("DELETE", path)[0], 200)
+
+    def test_trash_rights_and_hiding(self):
+        """Yol haritası 49: silinen iş görünmez, yönetici geri alır, kalıcı silmeyi yalnızca sahip yapar."""
+        owner, manager, lead, field = self.c("yonetici"), self.c("yonetici2"), self.c("lider"), self.c("saha1")
+        boot = owner.boot()
+        project = boot["projects"][0]["id"]
+        me = self.uid("saha1")
+        _, r = owner.call("POST", "/api/tasks", {"project_id": project, "title": "Çöp kutusu denemesi", "assignee_id": me})
+        tid, path = r["id"], "/api/tasks/" + r["id"]
+        self.assertIn(tid, {t["id"] for t in field.boot()["tasks"]})
+        self.assertTrue(manager.boot()["me"]["perms"]["trash"])
+        self.assertFalse(lead.boot()["me"]["perms"]["trash"])
+
+        self.assertEqual(lead.call("DELETE", path)[0], 403)
+        st, body = manager.call("DELETE", path)
+        self.assertEqual((st, body["trash_days"]), (200, 30))
+        # hiçbir yerde görünmez: liste, ayrıntı, yazma, arama
+        for cl in (owner, manager, lead, field):
+            self.assertNotIn(tid, {t["id"] for t in cl.boot()["tasks"]})
+            self.assertNotIn(tid, cl.call("GET", "/api/search?q=%C3%87%C3%B6p%20kutusu")[1]["ids"])
+        self.assertEqual(field.call("PATCH", path, {"title": "x"})[0], 404)
+        self.assertEqual(owner.call("PATCH", path, {"title": "x"})[0], 404)
+        self.assertEqual(owner.call("POST", path + "/comments", {"text": "x"})[0], 404)
+        self.assertEqual(manager.call("DELETE", path)[0], 404, "İkinci silme çöpü atlayıp kalıcı silmemeli")
+
+        # çöp listesi: yönetici görür, teknisyen ve lider göremez
+        self.assertEqual(field.call("GET", "/api/trash")[0], 403)
+        self.assertEqual(lead.call("GET", "/api/trash")[0], 403)
+        st, trash = manager.call("GET", "/api/trash")
+        item = next(i for i in trash["items"] if i["id"] == tid)
+        self.assertFalse(trash["can_purge"])
+        self.assertEqual(item["deleted_by"], next(u["name"] for u in boot["users"] if u.get("username") == "yonetici2"))
+        self.assertTrue(owner.call("GET", "/api/trash")[1]["can_purge"])
+
+        # geri alma: lider yapamaz, yönetici yapar; iş eski haliyle döner
+        self.assertEqual(lead.call("POST", f"/api/trash/{tid}/restore")[0], 403)
+        self.assertEqual(manager.call("POST", f"/api/trash/{tid}/restore")[0], 200)
+        self.assertEqual(manager.call("POST", f"/api/trash/{tid}/restore")[0], 404, "Çöpte olmayan iş geri alınamaz")
+        back = next(t for t in field.boot()["tasks"] if t["id"] == tid)
+        self.assertEqual(back["assignee_id"], me)
+        self.assertEqual([a["text"] for a in back["activity"]][-2:], ["Çöp kutusuna taşıdı", "Çöp kutusundan geri aldı"])
+
+        # kalıcı silme: yalnızca sahip, yalnızca çöpteki iş
+        self.assertEqual(owner.call("DELETE", f"/api/trash/{tid}")[0], 404, "Canlı iş doğrudan kalıcı silinmemeli")
+        self.assertEqual(manager.call("DELETE", path)[0], 200)
+        self.assertEqual(manager.call("DELETE", f"/api/trash/{tid}")[0], 403)
+        self.assertEqual(owner.call("DELETE", f"/api/trash/{tid}")[0], 200)
+        self.assertNotIn(tid, {i["id"] for i in owner.call("GET", "/api/trash")[1]["items"]})
+        self.assertEqual(manager.call("POST", f"/api/trash/{tid}/restore")[0], 404)
+
+    def test_trash_days_setting(self):
+        owner, manager = self.c("yonetici"), self.c("yonetici2")
+        self.assertEqual(manager.call("PATCH", "/api/settings", {"trash_days": 7})[0], 403)
+        for bad in (5, "30", True, None, 365):
+            self.assertEqual(owner.call("PATCH", "/api/settings", {"trash_days": bad})[0], 400, bad)
+        try:
+            self.assertEqual(owner.call("PATCH", "/api/settings", {"trash_days": 7})[0], 200)
+            self.assertEqual(owner.boot()["settings"]["trash_days"], 7)
+            self.assertEqual(owner.call("GET", "/api/trash")[1]["days"], 7)
+        finally:
+            self.assertEqual(owner.call("PATCH", "/api/settings", {"trash_days": 30})[0], 200)
+
+    def test_trashed_task_blocks_customer_delete(self):
+        owner = self.c("yonetici")
+        _, p = owner.call("POST", "/api/projects", {"name": "Çöp müşterisi"})
+        _, t = owner.call("POST", "/api/tasks", {"project_id": p["id"], "title": "Tek iş"})
+        self.assertEqual(owner.call("DELETE", f"/api/tasks/{t['id']}")[0], 200)
+        st, body = owner.call("DELETE", f"/api/projects/{p['id']}")
+        self.assertEqual((st, body["error"]["code"]), (409, "has_trashed_tasks"))
+        self.assertEqual(owner.call("DELETE", f"/api/trash/{t['id']}")[0], 200)
+        self.assertEqual(owner.call("DELETE", f"/api/projects/{p['id']}")[0], 200)
 
     def test_assignment_and_closing(self):
         mgr = self.c("yonetici")

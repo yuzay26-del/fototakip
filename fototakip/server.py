@@ -377,6 +377,8 @@ class FotoTakipServer(ThreadingHTTPServer):
                 try:
                     if api.scheduled_jobs(con, date.today().isoformat()):
                         self.bus.publish({"type": "refresh"})
+                    if api.purge_trash(self.cfg, con):
+                        self.bus.publish({"type": "trash"})
                 finally:
                     con.close()
             except Exception:

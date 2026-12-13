@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE users (
@@ -235,6 +235,13 @@ MIGRATIONS = {
     ALTER TABLE tasks ADD COLUMN hold_reason TEXT NOT NULL DEFAULT '';
     ALTER TABLE tasks ADD COLUMN remind_on TEXT;
     ALTER TABLE users ADD COLUMN availability TEXT NOT NULL DEFAULT 'available'
+    """,
+    # 7: çöp kutusu. Silinen iş deleted_at ile işaretlenir, saklama süresi dolunca kalıcı silinir.
+    7: """
+    ALTER TABLE tasks ADD COLUMN deleted_at TEXT;
+    ALTER TABLE tasks ADD COLUMN deleted_by TEXT;
+    CREATE INDEX tasks_deleted ON tasks(deleted_at);
+    INSERT OR IGNORE INTO settings(key, value) VALUES ('trash_days', '30')
     """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.
