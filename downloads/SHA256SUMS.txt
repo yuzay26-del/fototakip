@@ -1,0 +1,2 @@
+185bbf9b80e7cf9ab6746f3e7a019df52f503a2632f27140f5a3dcc916a5ec7a  FotoTakip-0.8.0.apk
+25c50fcdc0f6db05ede6c17c77ec3d1b5777b4296806e1b7abeb5e1138da9d29  FotoTakip-0.8.0-kaynak.zip
