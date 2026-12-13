@@ -1031,6 +1031,7 @@ function panelCustomer(p, here) {
       ${p.phone ? `<a class="btn icon" href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}" aria-label="Ara" title="Ara">${ic('phone', 's')}</a>` : ''}
       <button class="btn icon" data-act="mapBack" aria-label="Listeye dön" title="Listeye dön">${ic('list', 's')}</button>
       ${canCust() ? `<button class="btn icon" data-act="pickMove" data-id="${p.id}" aria-label="${p.lat != null ? 'Konumu düzelt' : 'Konum ekle'}" title="${p.lat != null ? 'Konumu düzelt' : 'Konum ekle'}">${ic('target', 's')}</button>` : ''}
+      <button class="btn" data-act="admEdit" data-kind="customer" data-id="${p.id}">${ic('building', 's')}Müşteri profili</button>
     </div>
     <div class="sec-h" style="margin:8px 0 0"><h4>${ic('board', 's')}Açık işler ${open.length}</h4><span class="muted row">${ic('check', 'xs')}${done}</span></div>
     ${open.length ? open.map(t => `<button class="mini" data-act="open" data-id="${t.id}">${coverPid(t) ? `<img src="${thumb(coverPid(t))}" alt="">` : '<span></span>'}<span style="min-width:0"><b>${esc(t.title)}</b><span class="due ${dueCls(t)}">${dueLabel(t)}</span></span>${stPill(t.status)}</button>`).join('') : empty('check', 'Açık iş yok')}
@@ -1394,34 +1395,91 @@ function renderModal() {
   const box = $('#modal'), m = S.modal;
   if (!m) { box.hidden = true; box.innerHTML = ''; return; }
   const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, sessions: modalSessions, pw: modalPw }[m.kind](m);
+  const profileClass = m.kind === 'customer' && m.profile ? ' customer-profile-modal' : '';
   box.hidden = false;
-  box.innerHTML = `<div class="modal-wrap" data-act="modalBg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">${body}</div></div>`;
+  box.innerHTML = `<div class="modal-wrap" data-act="modalBg"><div class="modal${profileClass}" role="dialog" aria-modal="true" aria-labelledby="m-title">${body}</div></div>`;
   if (!m.id) box.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio])')?.focus({ preventScroll: true });
 }
 const mHead = (icon, title) => `<div class="sheet-top"><h3 id="m-title">${icon}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${title}</span></h3><button type="button" class="ib" data-act="modalClose" aria-label="Kapat">${ic('x')}</button></div>`;
 const fld = (id, label, icon, attrs = '', val = '') => `<label class="field"><span>${ic(icon, 'xs')}${label}</span><input id="${id}" class="input" value="${esc(val)}" ${attrs}></label>`;
 function modalCustomer(m) {
-  const p = m.id ? proj(m.id) : {};
-  const ts = m.id ? S.tasks.filter(t => t.project_id === p.id) : [];
-  return mHead(`<span class="cface" style="--c:${hue(p.id || 'yeni')};width:34px;height:34px;font-size:13px;border-radius:10px">${esc(initials(p.client || p.name || '+'))}</span>`, m.id ? esc(p.client || p.name) : 'Yeni müşteri')
-    + `<form data-form="customer" data-id="${p.id || ''}">
-      ${m.id && (p.phone || p.lat != null || p.email) ? `<div class="row">${p.phone ? `<a class="btn" href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${ic('phone', 's')}Ara</a>` : ''}${p.email ? `<a class="btn" href="mailto:${esc(p.email)}">${ic('mail', 's')}E-posta</a>` : ''}${p.lat != null ? `<a class="btn" href="${dirUrl(p)}" target="_blank" rel="noopener">${ic('nav', 's')}Yol tarifi</a>` : ''}</div>` : ''}
+  const p = m.profile?.project || proj(m.id) || {};
+  const title = p.client || p.name || 'Müşteri profili';
+  const head = mHead(`<span class="cface" style="--c:${hue(p.id || 'yeni')};width:34px;height:34px;font-size:13px;border-radius:10px">${esc(initials(p.client || p.name || '+'))}</span>`, m.id ? esc(title) : 'Yeni müşteri');
+  if (!m.id) return head + customerForm(p);
+  if (!m.profile) return head + `<div class="customer-profile" role="status">${m.error
+    ? empty('alert', esc(m.error), '<button class="btn" data-act="custProfileRetry">Tekrar dene</button>')
+    : empty('clock', 'Müşteri profili yükleniyor…')}</div>` + (m.cached && p.id ? customerForm(p, null, false) : '');
+
+  const tabs = [['info', 'Bilgiler', 'building'], ['tasks', 'İşler', 'board'], ['photos', 'Fotoğraflar', 'gallery'], ['delivery', 'Garanti ve belgeler', 'report']];
+  const counts = [['open', 'Açık', 'board'], ['late', 'Geciken', 'clock'], ['done', 'Tamamlanan', 'check'], ['total', 'Toplam', 'list']];
+  return head + `<div class="customer-profile">
+    <div class="kpis">${counts.map(([key, label, icon]) => `<span${key === 'late' ? ' class="late"' : ''}>${ic(icon, 'xs')}${m.profile.stats[key]} ${label}</span>`).join('')}</div>
+    <div class="seg customer-profile-tabs" role="group" aria-label="Müşteri profili bölümleri">
+      ${tabs.map(([key, label, icon]) => `<button type="button" aria-pressed="${m.tab === key}" aria-controls="${key === 'info' ? 'customer-info' : 'customer-profile-panel'}" data-act="custProfileTab" data-tab="${key}">${ic(icon, 'xs')}${label}</button>`).join('')}
+    </div>
+  </div>` + customerForm(p, m.profile.stats) + '<section id="customer-profile-panel" class="customer-profile" hidden></section>';
+}
+async function loadCustomerProfile(m) {
+  m.error = '';
+  m.cached = false;
+  renderModal();
+  try {
+    const profile = await api('GET', `/api/projects/${m.id}/profile`);
+    if (m !== S.modal) return;
+    m.profile = profile;
+  } catch (e) {
+    if (m !== S.modal) return;
+    if (e.status === 401) { fail(e); return; }
+    m.error = e.message;
+    m.cached = e instanceof NetErr;
+  }
+  renderModal();
+  $('#modal [aria-pressed="true"], #modal [data-act="custProfileRetry"]')?.focus({ preventScroll: true });
+}
+function customerForm(p, stats, editable = canCust()) {
+  const readOnly = editable ? '' : 'readonly';
+  return `<form id="customer-info" data-form="customer" data-id="${p.id || ''}">
+      ${p.id && (p.phone || p.lat != null || p.email) ? `<div class="row">${p.phone ? `<a class="btn" href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${ic('phone', 's')}Ara</a>` : ''}${p.email ? `<a class="btn" href="mailto:${esc(p.email)}">${ic('mail', 's')}E-posta</a>` : ''}${p.lat != null ? `<a class="btn" href="${dirUrl(p)}" target="_blank" rel="noopener">${ic('nav', 's')}Yol tarifi</a>` : ''}</div>` : ''}
       <div class="fgrid">
-        ${fld('mc-client', 'Müşteri', 'building', 'required maxlength="120" autocomplete="organization"', p.client || p.name || '')}
-        ${fld('mc-name', 'Saha / yer adı', 'pin', 'maxlength="120" placeholder="İsteğe bağlı"', p.name && p.name !== p.client ? p.name : '')}
-        ${fld('mc-phone', 'Telefon', 'phone', 'type="tel" maxlength="40" autocomplete="tel"', p.phone || '')}
-        ${fld('mc-email', 'E-posta', 'mail', 'type="email" maxlength="120" autocomplete="email"', p.email || '')}
-        ${fld('mc-contact', 'Yetkili', 'user', 'maxlength="120"', p.contact || '')}
-        <div class="field full"><span>${ic('pin', 'xs')}Adres</span><div class="row" style="flex-wrap:nowrap"><input id="mc-address" class="input" maxlength="200" value="${esc(p.address || '')}">${window.isSecureContext ? `<button type="button" class="btn icon" data-act="custHere" aria-label="Bulunduğum yer" title="Bulunduğum yer">${ic('target', 's')}</button>` : ''}</div></div>
+        ${fld('mc-client', 'Müşteri', 'building', `required maxlength="120" autocomplete="organization" ${readOnly}`, p.client || p.name || '')}
+        ${fld('mc-name', 'Saha / yer adı', 'pin', `maxlength="120" placeholder="İsteğe bağlı" ${readOnly}`, p.name && p.name !== p.client ? p.name : '')}
+        ${fld('mc-phone', 'Telefon', 'phone', `type="tel" maxlength="40" autocomplete="tel" ${readOnly}`, p.phone || '')}
+        ${fld('mc-email', 'E-posta', 'mail', `type="email" maxlength="120" autocomplete="email" ${readOnly}`, p.email || '')}
+        ${fld('mc-contact', 'Yetkili', 'user', `maxlength="120" ${readOnly}`, p.contact || '')}
+        <div class="field full"><label for="mc-address">${ic('pin', 'xs')}Adres</label><div class="row" style="flex-wrap:nowrap"><input id="mc-address" class="input" maxlength="200" value="${esc(p.address || '')}" ${readOnly}>${!readOnly && window.isSecureContext ? `<button type="button" class="btn icon" data-act="custHere" aria-label="Bulunduğum yer" title="Bulunduğum yer">${ic('target', 's')}</button>` : ''}</div></div>
         <input type="hidden" id="mc-lat" value="${p.lat ?? ''}"><input type="hidden" id="mc-lng" value="${p.lng ?? ''}">
-        <label class="field full"><span>${ic('chat', 'xs')}Not</span><textarea id="mc-notes" class="input" maxlength="1000" placeholder="Kapı kodu, çalışma saatleri…">${esc(p.notes || '')}</textarea></label>
+        <label class="field full"><span>${ic('chat', 'xs')}Not</span><textarea id="mc-notes" class="input" maxlength="1000" ${readOnly || 'placeholder="Kapı kodu, çalışma saatleri…"'}>${esc(p.notes || '')}</textarea></label>
       </div>
-      ${m.id ? `<div class="kpis"><span>${ic('board', 'xs')}${ts.filter(t => t.status !== 'done').length} açık</span><span>${ic('check', 'xs')}${ts.filter(t => t.status === 'done').length} tamamlandı</span>${p.lat != null ? `<span>${ic('pin', 'xs')}Konum var</span>` : ''}</div>` : ''}
-      <div class="actions">
-        ${m.id && canCust() ? `<button type="button" class="btn" data-act="custArchive" data-id="${p.id}">${ic('archive', 's')}${p.archived ? 'Arşivden çıkar' : 'Arşivle'}</button>` : ''}
-        ${m.id && isMgr() && !ts.length ? `<button type="button" class="btn bad icon" data-act="custDelete" data-id="${p.id}" aria-label="Sil" title="Sil">${ic('trash', 's')}</button>` : ''}
-        ${canCust() ? `<button class="btn primary" type="submit">${ic('check', 's')}Kaydet</button>` : ''}
-      </div></form>`;
+      ${editable ? `<div class="actions">
+        ${p.id ? `<button type="button" class="btn" data-act="custArchive" data-id="${p.id}">${ic('archive', 's')}${p.archived ? 'Arşivden çıkar' : 'Arşivle'}</button>` : ''}
+        ${isMgr() && stats?.total === 0 ? `<button type="button" class="btn bad icon" data-act="custDelete" data-id="${p.id}" aria-label="Sil" title="Sil">${ic('trash', 's')}</button>` : ''}
+        <button class="btn primary" type="submit">${ic('check', 's')}Kaydet</button>
+      </div>` : ''}</form>`;
+}
+function customerProfileSection({ profile, tab }) {
+  const { stats, tasks, photos, warranties, documents } = profile;
+  const row = (id, icon, title, detail, end = '', act = 'open') => `<button class="ucard" data-act="custProfileOpen" data-target="${act}" data-id="${id}">
+    ${ic(icon, 's')}<span><b>${esc(title)}</b><span class="sub">${detail}</span></span>${end || ic('chevron', 's')}</button>`;
+  const number = n => `İE-${String(n).padStart(4, '0')}`;
+  if (tab === 'tasks') return tasks.length ? `<div class="stack">
+    ${stats.total > tasks.length ? `<span class="muted">Son ${tasks.length} iş</span>` : ''}
+    ${tasks.map(t => row(t.id, 'board', t.title, `${esc(t.no_label)} · ${esc(dueLabel(t))}`, stPill(t.status))).join('')}</div>`
+    : empty('board', 'İş yok');
+  if (tab === 'photos') return photos.length ? `<div class="masonry">${photos.map(p => {
+    const title = task(p.task_id)?.title;
+    const at = fmtTime(p.taken_at);
+    return `<button class="tile" data-act="custProfileOpen" data-id="${p.task_id}" data-photo="${p.id}" aria-label="${esc(title || 'Fotoğraf')} · ${at}">
+      <img src="${esc(p.thumb)}" alt="" loading="lazy"><span class="cap">${esc(title || at)}</span></button>`;
+  }).join('')}</div>` : empty('gallery', 'Fotoğraf yok');
+  return `<div class="stack">
+    <div class="sec-h"><h4>${ic('shield', 's')}Garantiler</h4></div>
+    ${warranties.length ? warranties.map(w => row(w.task_id, 'shield', w.title, `${number(w.number)} · ${esc(w.warranty)}`,
+      `<span class="pill ${w.active ? 'ok' : 'warn'}">${w.active ? 'Aktif' : 'Bitti'}</span>`)).join('') : empty('shield', 'Garanti kaydı yok')}
+    <div class="sec-h"><h4>${ic('report', 's')}Teslim belgeleri</h4></div>
+    ${documents.length ? documents.map(d => row(d.task_id, 'report', d.title, number(d.number) + (d.closed_at ? ' · ' + fmtTime(d.closed_at) : ''),
+      `<span class="pill ok">${ic('sign', 'xs')}İmzalı</span>`, 'deliveryPdf')).join('') : empty('report', 'İmzalı teslim belgesi yok')}
+  </div>`;
 }
 function modalUser(m) {
   const roles = S.me.perms.roles;
@@ -2040,17 +2098,45 @@ const acts = {
   admTab: a => { S.admTab = a.dataset.tab; render(); if (S.admTab === 'system') { if (can('owner')) loadIntegrations(); loadTrash(); loadAudit(); } },
   admArch: () => { S.admArch = !S.admArch; render(); },
   admNew: a => { S.modal = { kind: a.dataset.kind }; renderModal(); },
-  admEdit: a => { S.modal = { kind: a.dataset.kind, id: a.dataset.id }; renderModal(); },
+  admEdit: a => {
+    const m = S.modal = { kind: a.dataset.kind, id: a.dataset.id };
+    if (m.kind === 'customer') { m.tab = 'info'; return loadCustomerProfile(m); }
+    renderModal();
+  },
   modal: a => { S.modal = { kind: a.dataset.kind }; renderModal(); },
   modalClose: () => { S.modal = null; renderModal(); },
   modalBg: (a, e) => { if (e.target === a) acts.modalClose(); },
+  custProfileRetry: () => loadCustomerProfile(S.modal),
+  custProfileTab: a => {
+    const m = S.modal;
+    m.tab = a.dataset.tab;
+    $('#customer-info').hidden = m.tab !== 'info';
+    const panel = $('#customer-profile-panel');
+    panel.hidden = m.tab === 'info';
+    panel.innerHTML = panel.hidden ? '' : customerProfileSection(m);
+    for (const button of a.parentElement.children) button.setAttribute('aria-pressed', button === a);
+  },
+  custProfileOpen: async a => {
+    const m = S.modal;
+    const { id, photo, target } = a.dataset;
+    const available = () => {
+      const t = task(id);
+      return t && (!photo || t.photos.some(p => p.pid === photo)) && (target !== 'deliveryPdf' || (t.status === 'done' && t.signature));
+    };
+    try { if (!available()) await reload(); } catch (e) { fail(e); return; }
+    if (S.modal !== m) return;
+    if (!available()) { toast('Kayıt artık görüntülenemiyor.'); return; }
+    acts.modalClose();
+    if (target === 'deliveryPdf') acts.deliveryPdf(a);
+    else acts.open(a);
+  },
   custHere: async () => {
     const g = await deviceGps(); if (!g) { toast('Konum alınamadı. Konum iznini kontrol et.'); return; }
     $('#mc-lat').value = g.lat; $('#mc-lng').value = g.lng; toast('Konum eklendi');
     const addr = $('#mc-address');
     if (addr && !addr.value) { try { const r = await api('GET', `/api/geocode?lat=${g.lat}&lng=${g.lng}`); if (!addr.value) addr.value = r.address; } catch {} }
   },
-  custArchive: async a => { const p = proj(a.dataset.id); const r = await run(() => api('PATCH', `/api/projects/${p.id}`, { archived: !p.archived }), p.archived ? 'Arşivden çıkarıldı' : 'Arşivlendi'); if (r) acts.modalClose(); },
+  custArchive: async () => { const p = S.modal.profile.project; const r = await run(() => api('PATCH', `/api/projects/${p.id}`, { archived: !p.archived }), p.archived ? 'Arşivden çıkarıldı' : 'Arşivlendi'); if (r) acts.modalClose(); },
   custDelete: async a => { if (!confirm('Müşteri kalıcı olarak silinsin mi?')) return; const r = await run(() => api('DELETE', `/api/projects/${a.dataset.id}`), 'Müşteri silindi'); if (r) acts.modalClose(); },
   skillDelete: async a => { if (!confirm('Yetenek silinsin mi? Kişilerden ve işlerden de kalkar.')) return; const r = await run(() => api('DELETE', `/api/skills/${a.dataset.id}`), 'Yetenek silindi'); if (r) acts.modalClose(); },
   muRevoke: a => run(() => api('PATCH', `/api/users/${a.dataset.id}`, { revoke_sessions: true }), 'Oturumlar kapatıldı'),
@@ -2338,11 +2424,12 @@ const forms = {
   },
   password: async () => { const r = await run(() => api('PATCH', '/api/me/password', { old: $('#pw-old').value, new: $('#pw-new').value }), 'Parola değiştirildi'); if (r) acts.modalClose(); },
   customer: async f => {
+    if (!canCust() || (f.dataset.id && !S.modal?.profile)) return;
     const v = id => document.getElementById(id).value.trim();
     const client = v('mc-client'), place = v('mc-name');
     const body = { client, name: place || client, short: (place || client).split('·')[0].trim().slice(0, 40), phone: v('mc-phone'), email: v('mc-email'),
       contact: v('mc-contact'), notes: v('mc-notes') };
-    const p = f.dataset.id ? proj(f.dataset.id) : null;
+    const p = f.dataset.id ? S.modal.profile.project : null;
     if (!p || v('mc-address') !== (p.address || '')) body.address = v('mc-address');
     if (v('mc-lat') && (!p || +v('mc-lat') !== p.lat)) Object.assign(body, { lat: v('mc-lat'), lng: v('mc-lng'), location_source: 'device' });
     const r = await run(() => p ? api('PATCH', `/api/projects/${p.id}`, body) : api('POST', '/api/projects', body), p ? 'Müşteri kaydedildi' : 'Müşteri eklendi');

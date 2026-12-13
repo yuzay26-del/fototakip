@@ -391,6 +391,17 @@ textarea.input { min-height: 90px; resize: vertical; }
 .modal .sheet-top h3 { flex: 1; font-size: 18px; display: flex; gap: 10px; align-items: center; min-width: 0; }
 .modal form { display: grid; gap: 14px; padding: 16px max(16px, env(safe-area-inset-right)) 20px max(16px, env(safe-area-inset-left)); }
 .modal .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 4px; }
+.customer-profile-modal { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: min(680px, 100%); }
+.customer-profile-modal > :is(form, section) { overflow-y: auto; overscroll-behavior: contain; }
+.customer-profile { display: grid; gap: 12px; padding: 12px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+section.customer-profile { align-content: start; padding-bottom: 20px; }
+.customer-profile .kpis { flex-wrap: wrap; }
+.customer-profile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--r-md); }
+.customer-profile-tabs button { padding: 4px 8px; }
+.customer-profile-tabs svg { flex: none; }
+@media (min-width: 600px) {
+  .customer-profile-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.65fr); }
+}
 .fgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .fgrid .full { grid-column: 1 / -1; }
 

@@ -4,7 +4,9 @@ Açık işler ve bekleyen kararlar listesi. Bağlayıcı bir çalışma kuralı 
 
 **Etiketler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** sahibin kararı gerekir
 
-Son denetim: **1.4.0**. 97 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Şema 8 (işlem geçmişi tablosu); 1.3.0 verisi ve yedekleri açılışta kendiliğinden göç eder. Android sürüm kodu 9.
+Son denetim: **1.5.0**. 106 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Müşteri profili (`GET /api/projects/{pid}/profile`) Codex ajanıyla yazıldı, Claude denetledi. Şema 8, Android sürüm kodu 10.
+
+Önceki denetim: **1.4.0**. 97 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Şema 8 (işlem geçmişi tablosu); 1.3.0 verisi ve yedekleri açılışta kendiliğinden göç eder. Android sürüm kodu 9.
 
 Önceki denetim: **1.3.0**. Android sürüm kodu 8. Şema 7 olarak kaldı. Eksik medya, geçmişten seçim, kurtarma kopyası, şifreleme ve hata durumları için testler eklendi. Gerçek Android cihazda Keystore ile günlük yedeğin oluşturulması ve yeniden başlatmadan sonra açılması doğrulanmalı.
 

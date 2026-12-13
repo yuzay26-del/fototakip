@@ -87,6 +87,21 @@ class YetkiTest(unittest.TestCase):
         self.assertEqual(cl.call("PATCH", f"/api/tasks/{t['id']}", {"skill_id": "sk_boya"})[0], 403)
         self.assertEqual(cl.call("PATCH", f"/api/tasks/{t['id']}", {"status": "done"})[0], 403)
 
+    def test_customer_profile_role_boundaries(self):
+        boot = self.c("yonetici").boot()
+        jobs = {t["no"]: t for t in boot["tasks"]}
+        pid = jobs[141]["project_id"]
+        path = f"/api/projects/{pid}/profile"
+        manager, lead, field = (self.c(name) for name in ("yonetici2", "lider", "saha1"))
+        for client, hidden in ((manager, set()), (lead, {142, 150}), (field, {142, 150})):
+            status, body = client.call("GET", path)
+            self.assertEqual(status, 200, body)
+            expected = {141, 142, 147, 150} - hidden
+            self.assertEqual({t["no"] for t in body["tasks"]}, expected)
+            self.assertEqual({p["id"] for p in body["photos"]},
+                             {p["pid"] for no in expected for p in jobs[no]["photos"]})
+            self.assertEqual(client.call("GET", "/api/projects/yok/profile")[0], 404)
+
     def test_lead_sees_team_and_pool(self):
         mgr, lead = self.c("yonetici").boot(), self.c("lider")
         lb = lead.boot()

@@ -28,7 +28,7 @@ SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "fo
 
 
 def extract(R):
-    api_src = (R/'fototakip/api.py').read_text()
+    api_src = (R/'fototakip/api.py').read_text(encoding='utf-8')
     tree = ast.parse(api_src)
     TABLE_RE = re.compile(r'\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|FROM|JOIN)\s+([a-z_]+)', re.I)
     funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
@@ -47,8 +47,14 @@ def extract(R):
                 f = node.func
                 if isinstance(f, ast.Name) and f.id in funcs: calls.add(f.id)
                 if isinstance(f, ast.Attribute):
+                    parts = [f.attr]
                     base = f.value
-                    name = ast.unparse(f)
+                    while isinstance(base, ast.Attribute):
+                        parts.append(base.attr)
+                        base = base.value
+                    if not isinstance(base, ast.Name):
+                        continue
+                    name = '.'.join([base.id, *reversed(parts)])
                     if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.')): mods.add(name)
                     if name in ('need_manager', 'need_owner', 'need_customers', 'get_task', 'photo_visible', 'visible_users'): mods.add('perms.' + name)
                     if name in ('req.geo.enqueue', 'req.geo.reverse') or name.startswith('req.tunnel.'): mods.add(name)
@@ -81,7 +87,7 @@ def extract(R):
                 routes.append(dict(fn=n, method=method, pattern=pattern, line=f.lineno, auth=auth_req,
                                    reads=sorted(r), writes=sorted(w), mods=sorted(m), doc=ast.get_docstring(f) or ''))
     # app.js api calls
-    js = (R/'web/app.js').read_text()
+    js = (R/'web/app.js').read_text(encoding='utf-8')
     calls = []
     ctx_re = re.compile(r'^\s{0,4}(?:async\s+)?(?:function\s+([A-Za-z0-9_]+)|([A-Za-z0-9_]+):\s*(?:async\s*)?\(?[a-z, ]*\)?\s*=>)', re.M)
     ctxs = [(m.start(), m.group(1) or m.group(2)) for m in ctx_re.finditer(js)]
@@ -94,7 +100,7 @@ def extract(R):
         line = js.count('\n', 0, pos) + 1
         calls.append(dict(method=m.group(1), path=path, ctx=name, line=line))
     # also uploadGroup '/api/photos?' + qp
-    schema = (R/'fototakip/db.py').read_text()
+    schema = (R/'fototakip/db.py').read_text(encoding='utf-8')
     tables = re.findall(r'CREATE TABLE ([a-z_]+)', schema)
     return dict(routes=routes, calls=calls, tables=tables)
 
@@ -135,7 +141,7 @@ def build(R, raw):
      'ui.admin': ('Yönetim paneli', 'Müşteriler, ekip ağacı (rol, lider, yetenek, açık/pasif), yetenekler, sistem: otomasyon, yedek, tünel, DNS, AI.', 'viewAdmin'),
      'ui.sw': ('Service worker', 'sw.js: uygulama kabuğu, son veri ve harita karoları önbelleği.', None),
     }
-    js = (R/'web/app.js').read_text().split('\n')
+    js = (R/'web/app.js').read_text(encoding='utf-8').split('\n')
     def jsline(name):
         if not name: return None
         for i, l in enumerate(js, 1):
@@ -172,7 +178,7 @@ def build(R, raw):
 
     # katman 4: veri
     TDESC = {'users': 'Kişiler ve roller', 'sessions': 'Oturum anahtarları', 'projects': 'Müşteriler / sahalar, konum ve adres kaynağı', 'tasks': 'İşler, durum, sürüm', 'photos': 'Fotoğraf kaydı: konum, doğruluk, adres', 'task_photos': 'İş ↔ fotoğraf, tür', 'annotations': 'Fotoğraf üzerindeki işaretler', 'comments': 'Yorumlar', 'checklist': 'Kontrol maddeleri, kanıt fotoğrafı', 'activity': 'Etkinlik geçmişi', 'signatures': 'Müşteri imzaları', 'settings': 'Otomasyon, sayaç, AI ve tünel ayarları', 'skills': 'Yetenek kataloğu: ad, simge, renk', 'user_skills': 'Kişi ↔ yetenek', 'geocode_cache': 'Adres önbelleği (~11 m hücre)', 'ai_reviews': 'AI gözlemleri (fotoğraf başına önbellek)'}
-    dbpy = (R/'fototakip/db.py').read_text().split('\n')
+    dbpy = (R/'fototakip/db.py').read_text(encoding='utf-8').split('\n')
     for t in raw['tables']:
         ln = next((i for i, l in enumerate(dbpy, 1) if f'CREATE TABLE {t}' in l), None)
         N('tbl.' + t, 4, 'table', t, TDESC.get(t, ''), 'fototakip/db.py', ln)
@@ -199,7 +205,7 @@ def build(R, raw):
            'duplicateJob': 'ui.sheet', 'bulk': 'ui.board',
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
            'item': 'ui.board', 'taskRight': 'ui.admin',
-           'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
+           'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'loadCustomerProfile': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
            'unlink': 'ui.sheet', 'comment': 'ui.sheet', 'ckAdd': 'ui.sheet', 'ckDel': 'ui.sheet', 'proof': 'ui.sheet', 'approve': 'ui.sheet',

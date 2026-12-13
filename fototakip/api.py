@@ -831,6 +831,55 @@ def need_customers(req):
         raise ApiError(403, "forbidden", "Müşteri eklemek ve düzenlemek için ekip lideri ya da yönetici olmalısın.")
 
 
+@route("GET", r"/api/projects/(?P<pid>\w+)/profile")
+def project_profile(req):
+    con, user, pid = req.con, req.user, req.match["pid"]
+    today = date.today().isoformat()
+    # Yetki denetimi ve tüm bölümler aynı okuma anındaki kayıtları kullanır.
+    with con:
+        con.execute("BEGIN")
+        visible = perms.visible_project_ids(con, user)
+        if visible is not None and pid not in visible:
+            raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+        project = con.execute("SELECT * FROM projects WHERE id = ?", (pid,)).fetchone()
+        if not project:
+            raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+
+        where, params = perms.task_filter(con, user)
+        scope = f"t.project_id = ? AND {where}"
+        args = (pid, *params)
+        stats = con.execute(f"""SELECT COUNT(*) AS total,
+            COUNT(CASE WHEN t.status != 'done' THEN 1 END) AS open,
+            COUNT(CASE WHEN t.status != 'done' AND t.due < ? THEN 1 END) AS late,
+            COUNT(CASE WHEN t.status = 'done' THEN 1 END) AS done
+            FROM tasks t WHERE {scope}""", (today, *args)).fetchone()
+        tasks = [{**dict(r), "no_label": wo(r["no"])} for r in con.execute(f"""
+            SELECT t.id, t.no, t.project_id, t.title, t.status, t.assignee_id, t.due, t.priority,
+                   t.created_at, t.updated_at, t.archived
+            FROM tasks t WHERE {scope} ORDER BY t.created_at DESC, t.no DESC LIMIT 50""", args)]
+
+        photos = [{**dict(r), "thumb": f"/files/{r['id']}?s=t", "url": f"/files/{r['id']}"}
+                  for r in con.execute(f"""
+            SELECT p.id, MIN(t.id) AS task_id, p.taken_at
+            FROM photos p JOIN task_photos tp ON tp.photo_id = p.id JOIN tasks t ON t.id = tp.task_id
+            WHERE {scope} GROUP BY p.id ORDER BY julianday(p.taken_at) DESC, p.id DESC LIMIT 24""", args)]
+        warranties = [{**dict(r), "active": r["warranty"] >= today} for r in con.execute(f"""
+            SELECT t.id AS task_id, t.no AS number, t.title, t.warranty
+            FROM tasks t WHERE {scope} AND t.warranty IS NOT NULL AND t.warranty != ''
+            ORDER BY t.warranty DESC, t.no DESC""", args)]
+        # Eski kapanışlarda etkinlik kaydı yoksa kapanış tarihi boş kalır.
+        documents = [{**dict(r), "signed": True} for r in con.execute(f"""
+            SELECT t.id AS task_id, t.no AS number, t.title,
+                   (SELECT a.created_at FROM activity a WHERE a.task_id = t.id
+                    AND (a.text = 'Onayladı' OR a.text LIKE 'Onayladı: %' OR a.text LIKE ?)
+                    ORDER BY a.id DESC LIMIT 1) AS closed_at
+            FROM tasks t JOIN signatures s ON s.task_id = t.id
+            WHERE {scope} AND t.status = 'done'
+            ORDER BY closed_at DESC, t.no DESC""", (f"Durumu “{STATUS_NAMES['done']}” yaptı%", *args))]
+    return {"project": dict(project), "stats": dict(stats), "tasks": tasks, "photos": photos,
+            "warranties": warranties, "documents": documents}
+
+
 @route("POST", "/api/projects")
 def create_project(req):
     need_customers(req)
@@ -1975,7 +2024,11 @@ def update_integrations(req):
                 raise ApiError(400, "bad_mode", "Tünel türü off, quick, signature veya named olmalı.")
             put("tunnel_mode", tn["mode"], "Tünel türü", "off")
         if "hostname" in tn:
-            h = (tn["hostname"] or "").strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+            h = (tn["hostname"] or "").strip().lower()
+            for prefix in ("https://", "http://"):
+                if h.startswith(prefix):
+                    h = h[len(prefix):]
+            h = h.strip("/")
             if h and not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", h):
                 raise ApiError(400, "bad_hostname", "Alan adı geçersiz (ör. is.alanadin.com).")
             put("tunnel_hostname", h, "Tünel alan adı")

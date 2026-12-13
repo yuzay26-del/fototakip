@@ -2,6 +2,11 @@
 
 İlk 9 madde saha kullanımından gelen talepleri, 10–62 arasındaki maddeler ise ek önerileri ve bu taleplerin ayrıntılarını içerir. Sürüm numaraları planlama önerisidir. Kesin yayın tarihleri ve kapsamları henüz belirlenmedi.
 
+## 1.5.0 uygulama durumu
+
+- **30** Müşteri profili adres, yetkili, iletişim, konum ve notlarla birlikte iş sayılarını, en yeni 50 işi, en yeni 24 fotoğrafı, aktif ve biten garantileri ve imzalı teslim belgelerini gösteriyor. Profildeki iş kayıtları kullanıcının görünürlük yetkilerine göre süzülüyor.
+- Müşteri başına tek adres ve konum var. Çoklu lokasyon, müşteriye açık süreli takip bağlantısı ve memnuniyet kaydı sonraki maddelerde açık.
+
 ## 1.4.0 uygulama durumu
 
 - **56** İşlem geçmişi var (`fototakip/audit.py`, şema 8). Kişi, rol, ekip, yetenek, durum, parola sıfırlama, iş yetkileri, sistem ayarları, tünel ve yapay zekâ bağlantıları, DNS, müşteri ve yetenek kayıtları, çöp kutusu (taşıma, geri alma, kalıcı ve süresi dolan silme), toplu işlemler, yedek indirme, telefon yedeği ve geri yükleme planı kişi, zaman, önceki ve yeni değerle kaydedilir. Gizli değerler yalnızca "değişti" olarak yazılır. Yalnızca sahip görür; türe göre süzülür ve sayfalanır. Kayıtlar 365 gün ve en fazla 20 000 satır tutulur.
