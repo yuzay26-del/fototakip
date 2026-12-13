@@ -1,5 +1,11 @@
 # FotoTakip geliştirme yol haritası
 
+## 2.0.0 uygulama durumu
+
+- **59** Yönetim → Sistem'de sahibin açtığı ticari modüller varsayılan olarak kapalıdır. Yöneticiler kart, merkez depo, zimmet, hareket ve QR etiketi işlemlerini yapar. Lider ve teknisyen kendi zimmetinden görebildiği işe malzeme kaydeder. İş maliyeti yöneticilere gösterilir. Toplam stok kritik seviyenin altına indiğinde yöneticiler bildirim alır. Kamera ile tarama kapsam dışıdır.
+- **60** Teklifte miktar, fiyat, satır indirimi ve KDV sunucuda kuruşla hesaplanır. Teklif belgesi PDF olarak yazdırılabilir ve mevcut belge numarası ile QR doğrulamasını kullanır. Onay, süreli ve iptal edilebilir müşteri bağlantısından ad ve açık onayla alınır. Onaylı tekliften tek işlemle iş açılır ve kalemleri maliyet planına kopyalanır. Madde kapsamında açık iş kalmadı.
+- **61** İş veya onaylı tekliften alacak oluşturulur, ödeme kayıtları bakiyeyi ve durumu günceller. Liste müşteri, durum ve vade ile süzülür. Müşteri profili bakiyeyi gösterir. Vadesi üç gün içinde dolacak veya geçmiş açık alacaklar günde bir kez yöneticilere hatırlatılır. Ödeme alma ve banka/kart entegrasyonu kapsam dışıdır.
+
 ## 1.9.0 uygulama durumu
 
 - **11** Beklemede durumunda yedi nedenden biri seçilir. Diğer için açıklama zorunludur. Neden iş kartında, geçmişte ve filtrede yer alır. Hatırlatma tarihinden itibaren iş beklediği sürece sorumlu ve üstleri günde bir uygulama içi bildirim alır. Madde kapsamında açık iş kalmadı.

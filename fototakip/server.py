@@ -15,7 +15,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import api, auth, db, geo, perms, reports, tunnel
+from . import api, auth, commercial, db, geo, perms, reports, tunnel
 
 COOKIE = "ft_session"
 
@@ -303,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
             self._events(con)
             return
         try:
+            if path.startswith(("/api/commercial/", "/api/teklif")) or path in ("/teklif.html", "/teklif.js"):
+                api.need_commercial(con)
             for method, pattern, fn, needs_auth in api.ROUTES:
                 if method != self.command and not (method == "GET" and self.command == "HEAD"):
                     continue
@@ -381,12 +383,13 @@ class SignatureHandler(Handler):
         path = urlsplit(self.path).path
         read = self.command in ("GET", "HEAD") and (
             path in {"/imza.html", "/imza.js", "/takip.html", "/takip.js",
-                     "/dogrula.html", "/dogrula.js", "/vendor/qrcode.js"}
+                     "/dogrula.html", "/dogrula.js", "/teklif.html", "/teklif.js", "/vendor/qrcode.js"}
             or path.startswith("/api/takip/foto/")
         )
         if not read and (self.command, path) not in {
             ("POST", "/api/imza"), ("POST", "/api/takip"), ("POST", "/api/takip/puan"),
-            ("POST", "/api/takip/belge"), ("POST", "/api/dogrula")
+            ("POST", "/api/takip/belge"), ("POST", "/api/dogrula"),
+            ("POST", "/api/teklif"), ("POST", "/api/teklif/onay")
         }:
             self.send_error(404)
             return
@@ -417,7 +420,8 @@ class FotoTakipServer(ThreadingHTTPServer):
                     today = date.today().isoformat()
                     jobs = api.scheduled_jobs(con, today)
                     reminders = api.scheduled_hold_reminders(con, today)
-                    if jobs or reminders:
+                    receivables = commercial.scheduled_reminders(con, today)
+                    if jobs or reminders or receivables:
                         self.bus.publish({"type": "refresh"})
                     if reports.scheduled_reports(con):
                         self.bus.publish({"type": "refresh"})

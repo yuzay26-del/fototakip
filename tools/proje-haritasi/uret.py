@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "docs" / "proje-haritasi.html"
 SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "web/takip.html", "web/takip.js", "fototakip/geo.py",
+           "fototakip/commercial.py", "web/teklif.html", "web/teklif.js",
            "fototakip/documents.py", "fototakip/reports.py", "web/dogrula.html", "web/dogrula.js", "android/Main.java",
            "fototakip/images.py", "fototakip/audit.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
            "scripts/install.sh", "scripts/install-termux.sh", "scripts/github-upload.sh", "scripts/backup.sh", "scripts/sifirla.sh",
@@ -56,7 +57,7 @@ def extract(R):
                     if not isinstance(base, ast.Name):
                         continue
                     name = '.'.join([base.id, *reversed(parts)])
-                    if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.', 'audit.', 'documents.', 'reports.')): mods.add(name)
+                    if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.', 'audit.', 'documents.', 'reports.', 'commercial.')): mods.add(name)
                     if name in ('need_manager', 'need_owner', 'need_customers', 'get_task', 'photo_visible', 'visible_users'): mods.add('perms.' + name)
                     if name in ('req.geo.enqueue', 'req.geo.reverse') or name.startswith('req.tunnel.'): mods.add(name)
                     if name == 'req.publish': mods.add('publish')
@@ -151,6 +152,8 @@ def build(R, raw):
         N(k, 1, 'ui', lab, d, 'web/sw.js' if k == 'ui.sw' else 'web/app.js', jsline(fn) if k != 'ui.sw' else 1)
     N('ui.track', 1, 'ui', 'Müşteri takip sayfası', 'Süreli bağlantıyla işin müşteriye açık alanları, fotoğraflar, teslim özeti ve değerlendirme.', 'web/takip.html', 1)
     N('ui.verify', 1, 'ui', 'Belge doğrulama', 'QR anahtarıyla belge kaydını ve iş bilgilerinin değişip değişmediğini doğrular.', 'web/dogrula.html', 1)
+    N('ui.commercial', 1, 'ui', 'Ticari modüller', 'Stok, zimmet, teklif ve tahsilat.', 'web/app.js', 1)
+    N('ui.quote', 1, 'ui', 'Müşteri teklif sayfası', 'Süreli teklif bağlantısıyla teklif özeti ve müşteri onayı.', 'web/teklif.html', 1)
 
     # katman 2: API
     def rid(m, p): return 'api.' + m + ' ' + re.sub(r'\(\?P<(\w+)>[^)]*\)', r'{\1}', p)
@@ -177,6 +180,7 @@ def build(R, raw):
      'mod.audit': ('audit.py', 'İşlem geçmişi: yönetim ve güvenlik işlemlerinde kim, ne zaman, önceki → yeni değer. Gizli değer yazmaz; yalnızca sahip görür.', 'fototakip/audit.py'),
      'mod.documents': ('documents.py', 'Belge numarası, kanonik içerik özeti ve QR anahtarı.', 'fototakip/documents.py'),
      'mod.reports': ('reports.py', 'İş görünürlüğüne göre raporlar ve zamanlanmış gelen kutusu özetleri.', 'fototakip/reports.py'),
+     'mod.commercial': ('commercial.py', 'Stok defteri, kuruş ve KDV hesabı, teklif kapsamı, alacak ve hatırlatma.', 'fototakip/commercial.py'),
      'mod.secrets': ('secrets.py', 'OpenAI anahtarı ve tünel token\'ı: 0600 izinli ayrı dosya, istemciye gitmez.', 'fototakip/secrets.py'),
     }
     for k, (lab, d, f) in MOD.items(): N(k, 3, 'module', lab, d, f, 1, loc=loc(f))
@@ -214,6 +218,12 @@ def build(R, raw):
     ids = {n['id'] for n in nodes}
     # arayüz → API (koddan)
     CTX = {'reload': 'ui.shell', 'uploadGroup': 'ui.camera', 'doLogin': 'ui.login', 'doSetup': 'ui.login', 'boot': 'ui.login', 'setPickPoint': 'ui.map',
+           'loadCommercial': 'ui.commercial', 'showCommercialQuote': 'ui.commercial', 'showCommercialReceivable': 'ui.commercial',
+           'commercialMaterial': 'ui.commercial', 'commercialMove': 'ui.commercial', 'commercialWarehouse': 'ui.commercial',
+           'commercialQuote': 'ui.commercial', 'commercialLink': 'ui.commercial', 'commercialRevokeLink': 'ui.commercial',
+           'commercialQuoteStatus': 'ui.commercial', 'commercialPrintQuote': 'ui.commercial', 'commercialConvert': 'ui.commercial',
+           'commercialNewReceivable': 'ui.commercial', 'commercialPayment': 'ui.commercial', 'commercialSetting': 'ui.admin',
+           'loadJobCommercial': 'ui.sheet', 'commercialUse': 'ui.sheet',
            'duplicateJob': 'ui.sheet', 'bulk': 'ui.board',
            'setHold': 'ui.sheet', 'taskTemplate': 'ui.admin', 'deleteTemplate': 'ui.admin',
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
@@ -253,6 +263,8 @@ def build(R, raw):
     E('ui.track', route_by[('POST', '/api/takip/puan')], 'call', 'Değerlendirmeyi kaydet')
     E('ui.track', route_by[('POST', '/api/takip/belge')], 'call', 'Teslim belgesini düzenle')
     E('ui.verify', route_by[('POST', '/api/dogrula')], 'call', 'Belgeyi doğrula')
+    E('ui.quote', route_by[('POST', '/api/teklif')], 'call', 'Teklif koşullarını görüntüle')
+    E('ui.quote', route_by[('POST', '/api/teklif/onay')], 'call', 'Teklifi onayla')
     E('ui.track', route_by[('GET', '/api/takip/foto/{x}')], 'call', 'Kısa ömürlü fotoğraf adresi')
     E('ui.shell', 'api.events', 'call', 'EventSource')
     E('api.events', 'ui.shell', 'event', 'değişiklik → yeniden yükle')
@@ -278,6 +290,7 @@ def build(R, raw):
         if any(x.startswith('audit.') for x in m): E(i, 'mod.audit', 'use', 'işlem kaydı')
         if any(x.startswith('documents.') for x in m): E(i, 'mod.documents', 'use', 'belge kaydı')
         if any(x.startswith('reports.') for x in m): E(i, 'mod.reports', 'use', 'rapor verisi')
+        if any(x.startswith('commercial.') for x in m): E(i, 'mod.commercial', 'use', 'ticari kayıt')
         if any(x.startswith('perms.') for x in m): E(i, 'mod.perms', 'use', 'yetki')
         if any(x.startswith(('tunnel.', 'req.tunnel.')) for x in m): E(i, 'mod.tunnel', 'use')
         if 'geo.distance_m' in m: E(i, 'mod.geo', 'use', 'uzaklık uyarısı')
@@ -299,6 +312,12 @@ def build(R, raw):
     E('mod.geo', 'api.events', 'event', 'adres bulundu')
     E('mod.server', 'api.events', 'route')
     E('mod.server', 'mod.reports', 'use', 'bakım işçisi')
+    E('mod.server', 'mod.commercial', 'use', 'vade hatırlatması')
+    E('mod.documents', 'mod.commercial', 'use', 'teklif koşulları')
+    for t in ('settings', 'stock_moves', 'warehouses', 'quotes', 'quote_lines', 'receivables', 'payments', 'users'):
+        E('mod.commercial', 'tbl.' + t, 'read')
+    for t in ('notices', 'recipients', 'receivables'):
+        E('mod.commercial', 'tbl.' + t, 'write')
     E('mod.reports', 'mod.documents', 'use', 'otomatik raporu düzenle')
     E('mod.reports', 'mod.perms', 'use', 'iş görünürlüğü')
     for t in ('tasks', 'projects', 'locations', 'activity', 'task_photos', 'photos', 'checklist', 'signatures', 'users'):

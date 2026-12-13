@@ -1,6 +1,6 @@
 /* FotoTakip service worker: uygulama kabuğunu ve son verileri önbellekte tutar.
    Yalnızca güvenli bağlamda (https veya localhost) çalışır. */
-const VERSION = 'ft-1.9.0';
+const VERSION = 'ft-2.0.0';
 const TILES = 'ft-tiles';
 const TILE_LIMIT = 800; // yaklaşık 15-20 MB
 const SHELL = ['/', '/app.js', '/vendor/qrcode.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/palettes.json', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
@@ -55,6 +55,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin) return;
   if (url.pathname === '/takip.html' || url.pathname === '/takip.js' || url.pathname.startsWith('/api/takip')) return;
   if (url.pathname === '/dogrula.html' || url.pathname === '/dogrula.js') return;
+  if (['/teklif.html', '/teklif.js'].includes(url.pathname) || url.pathname.startsWith('/api/teklif')) return;
   if (url.pathname === '/api/events' || url.pathname === '/api/backup') return;
   if (url.pathname.startsWith('/files/')) { e.respondWith(fetch(req, { cache: 'no-store' })); return; }
   if (url.pathname === '/api/bootstrap' || req.mode === 'navigate' || SHELL.includes(url.pathname)) { e.respondWith(networkFirst(req)); return; }

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>FotoTakip · Teklif</title>
+<style>
+:root { color-scheme: light dark; --bg: #eff5f8; --surface: #fff; --ink: #142833; --muted: #425b68; --line: #c5d5de; --accent: #096789; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #10212b; --surface: #192f3b; --ink: #eef6fa; --muted: #b7cbd7; --line: #3e5967; --accent: #8bd8f2; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 700px; margin: min(4vh, 32px) auto; padding: clamp(16px, 4vw, 26px); background: var(--surface); border-radius: 20px; overflow-wrap: anywhere; }
+.brand { color: var(--accent); font-weight: 700; }
+h1 { margin: 8px 0 16px; font-size: clamp(23px, 5vw, 30px); line-height: 1.2; }
+p { margin: 8px 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 12px; margin: 12px 0; padding: 12px 0; border-block: 1px solid var(--line); }
+dt, small { color: var(--muted); font-size: 14px; }
+dd { margin: 3px 0 0; font-weight: 650; }
+ul { list-style: none; padding: 0; }
+li { border-bottom: 1px solid var(--line); padding: 8px 0; }
+li small { display: block; }
+form { display: grid; gap: 8px; margin: 16px 0 0; }
+form label { display: grid; gap: 4px; }
+form label.consent { display: flex; align-items: center; min-height: 44px; gap: 8px; }
+form input[type=checkbox] { width: 20px; height: 20px; }
+form :is(input[type=text],button) { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--surface); color: var(--ink); }
+form button { color: var(--accent); font-weight: 700; justify-self: start; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+</style>
+<main>
+  <div class="brand">FotoTakip · Teklif</div>
+  <p id="message" role="status">Teklif yükleniyor…</p>
+  <noscript>Teklifi görmek için tarayıcınızda JavaScript’i etkinleştirin.</noscript>
+  <article id="details" hidden>
+    <h1 id="title"></h1>
+    <dl class="facts">
+      <div><dt>Müşteri</dt><dd id="customer"></dd></div>
+      <div><dt>Son geçerlilik tarihi</dt><dd id="valid-until"></dd></div>
+    </dl>
+    <ul id="lines" aria-label="Teklif kalemleri"></ul>
+    <dl class="facts">
+      <div><dt>Ara toplam</dt><dd id="subtotal"></dd></div>
+      <div><dt>İndirim</dt><dd id="discount"></dd></div>
+      <div><dt>KDV</dt><dd id="vat"></dd></div>
+      <div><dt>Genel toplam</dt><dd id="total"></dd></div>
+    </dl>
+    <p id="approved" class="brand" role="status" hidden>Teklif onaylandı.</p>
+    <form id="approve" hidden>
+      <label>Adınız ve soyadınız<input type="text" name="name" required maxlength="120" autocomplete="name"></label>
+      <label class="consent"><input type="checkbox" name="consent" required> Onaylıyorum</label>
+      <button type="submit">Onayı gönder</button>
+      <p id="approval-message" role="status"></p>
+    </form>
+  </article>
+</main>
+<script src="/teklif.js"></script>
+</html>

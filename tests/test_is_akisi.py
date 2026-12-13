@@ -285,5 +285,5 @@ class IsAkisiGocTest(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT text FROM checklist").fetchone()[0], "Bağlı madde")
                 self.assertEqual(con.execute("SELECT text FROM activity").fetchone()[0], "Eski geçmiş")
                 self.assertEqual(con.execute("SELECT notice_id FROM recipients").fetchone()[0], "n")
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 12)
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
                 self.assertEqual(con.execute("PRAGMA foreign_key_check").fetchall(), [])

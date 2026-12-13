@@ -182,7 +182,7 @@ const S = {
   cal: { y: now0.getFullYear(), m: now0.getMonth() }, theme: store.get('ft-style') || 'auto',
   cam: { target: 'new', project: null, type: 'before' }, pending: [], addType: 'progress',
   mapLayers: { photos: true, openOnly: false }, mapQ: '', mapMode: null, mapDetail: false, pickPoint: null, pickAddr: undefined, panelMin: false, here: null,
-  admTab: 'customers', admQ: '', admArch: false, modal: null,
+  admTab: 'customers', admQ: '', admArch: false, modal: null, trade: newCommercialState(),
   queueCount: 0, forceOffline: store.get('ft-force-offline') === '1', online: navigator.onLine, flushing: false
 };
 
@@ -297,6 +297,13 @@ async function reload() {
   const epoch = authEpoch;
   const d = await api('GET', '/api/bootstrap');
   if (epoch !== authEpoch) return;
+  if (S.me?.id !== d.me.id || !d.settings.commercial_enabled || S.me?.role !== d.me.role) {
+    S.trade = newCommercialState();
+    if (S.modal?.kind.startsWith('commercial')) { S.modal = null; renderModal(); }
+    if (S.view === 'stock' && !d.settings.commercial_enabled) S.view = 'profile';
+    const balance = $('#customer-balance');
+    if (balance && (!d.settings.commercial_enabled || !d.me.perms.admin)) balance.hidden = true;
+  }
   if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; S.reportFilters = null; S.reportSchedule = null; S.trash = null; S.audit = null; S.lowRatings = null; S.lowRatingsError = ''; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
     tasks: d.tasks, photos: d.photos, locations: d.locations || [], settings: d.settings, loaded: true,
@@ -317,6 +324,7 @@ async function reload() {
   render();
   if (S.view === 'admin' && S.admTab === 'system') { if (S.trash) loadTrash(); if (S.audit) loadAudit(); }
   if (S.view === 'admin' && S.admTab === 'satisfaction') loadLowRatings();
+  if (commercialVisible()) loadCommercial();
 }
 let reloadTimer = null;
 const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => reload().catch(() => {}), 350); };
@@ -634,7 +642,7 @@ function composeNotice(id) {
   dialog.showModal();
 }
 
-const VIEW_T = { notices: 'Duyurular', board: 'İşler', gallery: 'Galeri', camera: 'Kamera', map: 'Harita', admin: 'Yönetim', profile: 'Profil', report: 'Rapor' };
+const VIEW_T = { notices: 'Duyurular', board: 'İşler', gallery: 'Galeri', camera: 'Kamera', map: 'Harita', admin: 'Yönetim', profile: 'Profil', report: 'Rapor', stock: 'Zimmet stoğum' };
 function renderHeader() {
   if (!S.me) return;
   const showProj = ['board', 'gallery'].includes(S.view) && S.projects.length > 1;
@@ -1413,6 +1421,7 @@ function viewProfile() {
   ${bgPicker()}
   <section class="panel menu">
     ${canDispatch() ? `<button class="mi" data-act="go" data-view="admin">${ic('shield')}<span><b>Yönetim</b></span>${ic('chevron', 's')}</button>` : ''}
+    ${S.settings.commercial_enabled ? `<button class="mi" data-act="go" data-view="stock">${ic('archive')}<span><b>Zimmet stoğum</b></span>${ic('chevron', 's')}</button>` : ''}
     <button class="mi" data-act="go" data-view="report">${ic('report')}<span><b>Raporlar</b></span>${ic('chevron', 's')}</button>
     <button class="mi" data-act="qr" data-kind="user" data-id="${S.me.id}">${ic('user')}<span><b>Giriş QR kodum</b><small>Adres ve kullanıcı adı</small></span>${ic('chevron','s')}</button>
     <button class="mi" data-act="sessions">${ic('shield')}<span><b>Açık oturumlar</b><small>Diğer oturumları gör ve kapat</small></span>${ic('chevron','s')}</button>
@@ -1451,9 +1460,10 @@ function viewAdmin() {
   const activeN = S.allProjects.filter(p => !p.archived).length;
   const tabs = [['customers', 'Müşteriler', 'building', activeN], ['team', isMgr() ? 'Ekip' : 'Ekibim', 'users', S.users.length]];
   if (isMgr()) tabs.push(['skills', 'Yetenekler', 'wrench', S.skills.length], ['templates', 'İş şablonları', 'checklist', S.templates.length], ['satisfaction', 'Memnuniyet', 'chat', null], ['system', 'Sistem', 'gear', null]);
+  if (isMgr() && S.settings.commercial_enabled) tabs.splice(2, 0, ['commercial', 'Ticari modüller', 'archive', null]);
   if (!tabs.some(t => t[0] === S.admTab)) S.admTab = 'customers';
-  return `<div class="tabs" role="tablist" aria-label="Yönetim">${tabs.map(([k, l, i, n]) => `<button role="tab" data-act="admTab" data-tab="${k}" aria-selected="${S.admTab === k}">${ic(i, 's')}${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`
-    + { customers: admCustomers, team: admTeam, skills: admSkills, templates: admTemplates, satisfaction: admSatisfaction, system: admSystem }[S.admTab]();
+  return `<div class="tabs no-print" role="tablist" aria-label="Yönetim">${tabs.map(([k, l, i, n]) => `<button role="tab" data-act="admTab" data-tab="${k}" aria-selected="${S.admTab === k}">${ic(i, 's')}${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`
+    + { customers: admCustomers, team: admTeam, skills: admSkills, templates: admTemplates, satisfaction: admSatisfaction, system: admSystem, commercial: viewCommercial }[S.admTab]();
 }
 
 function admTemplates() {
@@ -1502,6 +1512,7 @@ function admSatisfaction() {
 }
 
 function loadAdminTab() {
+  if (S.admTab === 'commercial') loadCommercial();
   if (S.admTab === 'satisfaction') loadLowRatings();
   if (S.admTab === 'system') {
     if (can('owner')) loadIntegrations();
@@ -1569,7 +1580,8 @@ function admSkills() {
 function admSystem() {
   return `<section class="panel menu">
     <div class="mi">${ic('sparkle')}<span><b>Otomatik onaya taşı</b><small>Önce ve sonra fotoğrafı, kanıtlar tamamsa</small></span><label class="switch"><input type="checkbox" id="sw-auto" data-change="autoRule" ${S.settings.auto_rule ? 'checked' : ''} aria-label="Otomatik onaya taşı"><span></span></label></div>
-    ${can('owner') ? `<a class="mi" href="/api/backup">${ic('download')}<span><b>Yedek indir</b><small>Veritabanı ve fotoğraflar</small></span>${ic('chevron', 's')}</a>` : ''}
+    ${can('owner') ? `<div class="mi">${ic('archive')}<span><b>Ticari modüller</b><small>Stok, teklif ve tahsilat</small></span><label class="switch"><input type="checkbox" data-change="commercialSetting" ${S.settings.commercial_enabled ? 'checked' : ''} aria-label="Ticari modüller"><span></span></label></div>
+      <a class="mi" href="/api/backup">${ic('download')}<span><b>Yedek indir</b><small>Veritabanı ve fotoğraflar</small></span>${ic('chevron', 's')}</a>` : ''}
   </section>
   ${S.me.perms.trash ? viewTrash() : ''}
   ${S.me.perms.audit ? viewAudit() : ''}
@@ -1669,7 +1681,10 @@ async function showSessions() {
 function renderModal() {
   const box = $('#modal'), m = S.modal;
   if (!m) { box.hidden = true; box.innerHTML = ''; return; }
-  const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, template: modalTemplate, sessions: modalSessions, pw: modalPw }[m.kind](m);
+  const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, template: modalTemplate, sessions: modalSessions, pw: modalPw,
+    commercialMaterial: modalCommercialMaterial, commercialMove: modalCommercialMove, commercialWarehouse: modalCommercialWarehouse,
+    commercialUsage: modalCommercialUsage, commercialQuote: modalCommercialQuote,
+    commercialReceivable: modalCommercialReceivable, commercialNewReceivable: modalCommercialNewReceivable }[m.kind](m);
   const profileClass = m.kind === 'customer' && m.profile ? ' customer-profile-modal' : '';
   box.hidden = false;
   box.innerHTML = `<div class="modal-wrap" data-act="modalBg"><div class="modal${profileClass}" role="dialog" aria-modal="true" aria-labelledby="m-title">${body}</div></div>`;
@@ -1718,7 +1733,9 @@ function modalCustomer(m) {
   const satisfaction = m.profile.satisfaction;
   return head + `<div class="customer-profile">
     <div class="kpis">${counts.map(([key, label, icon]) => `<span${key === 'late' ? ' class="late"' : ''}>${ic(icon, 'xs')}${m.profile.stats[key]} ${label}</span>`).join('')}
-      ${satisfaction?.count ? `<span>${ic('chat', 'xs')}Memnuniyet ${scoreText(satisfaction.average)} · ${satisfaction.count} değerlendirme</span>` : ''}</div>
+      ${satisfaction?.count ? `<span>${ic('chat', 'xs')}Memnuniyet ${scoreText(satisfaction.average)} · ${satisfaction.count} değerlendirme</span>` : ''}
+      ${S.settings.commercial_enabled && isMgr() && m.profile.balance !== undefined ?
+        `<span id="customer-balance">${ic('report', 'xs')}Müşteri bakiyesi · ${tradeMoney(m.profile.balance)}</span>` : ''}</div>
     <div class="seg customer-profile-tabs" role="group" aria-label="Müşteri profili bölümleri">
       ${tabs.map(([key, label, icon]) => `<button type="button" aria-pressed="${m.tab === key}" aria-controls="${key === 'info' ? 'customer-info' : 'customer-profile-panel'}" data-act="custProfileTab" data-tab="${key}">${ic(icon, 'xs')}${label}</button>`).join('')}
     </div>
@@ -2112,6 +2129,7 @@ function renderSheet() {
         </section>
       </div>
 
+      ${S.settings.commercial_enabled ? jobCommercialSection(t) : ''}
       <section class="panel sig"><div class="sec-h"><h4>${ic('sign', 's')}Müşteri imzası</h4>${t.signature ? `<span class="muted">${esc(t.signature.signer)}, ${fmtTime(t.signature.at)}</span>` : ''}</div>
         ${t.signature ? `<img src="/files/signature/${t.id}?v=${encodeURIComponent(t.signature.at)}" alt="Müşteri imzası">` : ''}
         <div class="bar">
@@ -2128,6 +2146,7 @@ function renderSheet() {
     </div></div></div>`;
   const sh = box.querySelector('.sheet'); if (sh) sh.scrollTop = prevScroll;
   setupSignature();
+  if (S.settings.commercial_enabled) loadJobCommercial(t);
 }
 
 function photoDistChip(ph, p) {
@@ -2166,7 +2185,7 @@ function restoreInputs({ vals, focus }) {
 function renderMain() {
   if (S.view === 'map') { renderMapView(); return; }
   if (M.el) destroyMap();
-  const v = { notices: noticeBoard, board: viewBoard, gallery: viewGallery, camera: viewCamera, report: viewReport, profile: viewProfile, admin: viewAdmin }[S.view] || viewBoard;
+  const v = { notices: noticeBoard, board: viewBoard, gallery: viewGallery, camera: viewCamera, report: viewReport, profile: viewProfile, admin: viewAdmin, stock: viewCommercial }[S.view] || viewBoard;
   $('#main').innerHTML = `<div class="wrap">${v()}</div>`;
 }
 function measureChrome() {
@@ -2367,6 +2386,7 @@ async function submitPhotos(files, params, { openAfter = true } = {}) {
 
 let swallowClick = false;
 function qrSvg(url) {
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
   const qr = qrcode(0, 'M');
   qr.addData(url);
   qr.make();
@@ -2624,7 +2644,517 @@ document.addEventListener('contextmenu', e => {
   }
 });
 
+/* ---------- ticari modüller ---------- */
+const TRADE_TABS = {stock: 'Stok', moves: 'Hareketler', quotes: 'Teklifler', receivables: 'Tahsilat'};
+const TRADE_MOVE = {in: 'Giriş', out: 'Çıkış', transfer: 'Transfer', adjust: 'Düzeltme', use: 'İşe kullanım'};
+const TRADE_QUOTE = {draft: 'Taslak', sent: 'Gönderildi', approved: 'Onaylandı', rejected: 'Reddedildi', expired: 'Süresi doldu'};
+const TRADE_RECEIVABLE = {pending: 'Bekliyor', partial: 'Kısmi', paid: 'Ödendi', overdue: 'Vadesi geçti'};
+const TRADE_METHOD = {cash: 'Nakit', transfer: 'Havale', card: 'Kart', other: 'Diğer'};
+const TRADE_LINE = {material: 'Malzeme', labor: 'İşçilik', custom: 'Serbest'};
+const tradeNumber = new Intl.NumberFormat('tr-TR');
+
+function newCommercialState() {
+  return { tab: 'stock', query: '', filters: {}, page: null, request: 0, job: null, print: null };
+}
+function commercialVisible() {
+  return S.settings.commercial_enabled && (S.view === 'stock' || (isMgr() && S.view === 'admin' && S.admTab === 'commercial'));
+}
+function tradeMoney(cents) {
+  const fraction = cents % 100;
+  return `${tradeNumber.format((cents - fraction) / 100)},${String(fraction).padStart(2, '0')} TL`;
+}
+function tradeDecimal(value, digits) {
+  const scale = 10 ** digits, fraction = value % scale;
+  return `${(value - fraction) / scale},${String(fraction).padStart(digits, '0')}`.replace(/0+$/, '').replace(/,$/, '');
+}
+function tradeScaled(value, digits) {
+  const [whole, fraction = ''] = String(value).trim().replace(',', '.').split('.');
+  return Number(whole) * 10 ** digits + Number(fraction.padEnd(digits, '0'));
+}
+function tradeInput(name, label, digits, value = null) {
+  return `<label class="field">${label}<input class="input" type="text" inputmode="decimal" name="${name}"
+    required maxlength="20" pattern="[0-9]+([.,][0-9]{1,${digits}})?" value="${value === null ? '' : tradeDecimal(value, digits)}"></label>`;
+}
+function tradeOptions(items, selected, prompt = '') {
+  return (prompt ? `<option value="">${esc(prompt)}</option>` : '') + items.map(([id, name]) =>
+    `<option value="${esc(id)}"${id === selected ? ' selected' : ''}>${esc(name)}</option>`).join('');
+}
+function tradeSelect(name, label, options, attrs = '') {
+  return `<label class="field">${label}<select class="select" name="${name}" ${attrs}>${options}</select></label>`;
+}
+function tradeDate(name, label, value, attrs = '') {
+  return `<label class="field">${label}<input class="input" name="${name}" type="date" value="${esc(value)}" ${attrs}></label>`;
+}
+const tradeDateLabel = value => value.split('-').reverse().join('.');
+function tradeRow(title, detail, end = '') {
+  return `<div class="commercial-row"><div><b>${esc(title)}</b><small class="muted">${esc(detail)}</small></div>${end}</div>`;
+}
+function tradeSubmit(label = 'Kaydet') {
+  return `<div class="bar"><button class="btn primary" type="submit">${esc(label)}</button></div>`;
+}
+function tradeFeedback(error) {
+  return error ? empty('alert', esc(error), '<button class="btn" data-act="commercialReload">Tekrar dene</button>')
+    : empty('clock', 'Yükleniyor…');
+}
+const tradeCustomerOptions = (selected, prompt) =>
+  tradeOptions(S.allProjects.map(p => [p.id, p.client || p.name]), selected, prompt);
+
+async function loadCommercial(append = false) {
+  if (!commercialVisible()) return;
+  const trade = S.trade, tab = S.view === 'stock' ? 'stock' : trade.tab;
+  const serial = ++trade.request;
+  const query = new URLSearchParams(Object.entries(trade.filters).filter(([, v]) => v));
+  if (append && trade.page?.before) query.set('before', trade.page.before);
+  const current = () => trade === S.trade && serial === trade.request && commercialVisible()
+    && tab === (S.view === 'stock' ? 'stock' : trade.tab);
+  try {
+    let data;
+    if (tab === 'stock') data = await api('GET', '/api/commercial/stock');
+    if (tab === 'moves') {
+      const [payload, stock] = await Promise.all([
+        api('GET', `/api/commercial/moves?${query}`),
+        api('GET', '/api/commercial/stock')
+      ]);
+      data = {...payload, ...stock};
+    }
+    if (tab === 'quotes') data = await api('GET', '/api/commercial/quotes');
+    if (tab === 'receivables') data = await api('GET', `/api/commercial/receivables?${query}`);
+    if (!current()) return;
+    if (append) data.moves = [...trade.page.moves, ...data.moves];
+    trade.page = data;
+    trade.pageTab = tab;
+    trade.error = '';
+  } catch (e) {
+    if (!current()) return;
+    if (e.status === 401) return fail(e);
+    trade.error = e.message;
+    trade.page = null;
+  }
+  const box = $('#commercial-content');
+  if (box && !trade.print) box.innerHTML = commercialContent(tab);
+}
+
+function viewCommercial() {
+  if (!S.settings.commercial_enabled) return '';
+  if (S.trade.print && S.view === 'admin') return viewCommercialPrint(S.trade.print);
+  const personal = S.view === 'stock', tab = personal ? 'stock' : S.trade.tab;
+  return `<div class="stack commercial">
+    ${personal ? '' : `<div class="seg commercial-tabs" role="group" aria-label="Ticari modüller">
+      ${Object.entries(TRADE_TABS).map(([id, label]) => `<button data-act="commercialTab" data-tab="${id}" aria-pressed="${tab === id}">${label}</button>`).join('')}
+    </div>`}
+    <div id="commercial-content" class="stack">${commercialContent(tab)}</div>
+  </div>`;
+}
+function commercialContent(tab) {
+  const page = S.trade.pageTab === tab && S.trade.page;
+  if (!page) return tradeFeedback(S.trade.error);
+  return {stock: commercialStockView, moves: commercialMovesView, quotes: commercialQuotesView,
+    receivables: commercialReceivablesView}[tab](page);
+}
+
+function commercialStockView(page) {
+  const management = S.view === 'admin' && isMgr();
+  return `<section class="panel stack">
+    <div class="bar commercial-actions">${management ? `<button class="btn primary" data-act="commercialMaterial">Malzeme ekle</button>
+      <button class="btn" data-act="commercialMove"${page.materials.length ? '' : ' disabled'}>Stok hareketi</button>
+      <button class="btn" data-act="commercialWarehouse">Zimmet deposu aç</button>` : ''}
+      <div class="search">${ic('search', 's')}<label class="vh" for="trade-query">Malzeme adı veya kodu</label>
+        <input id="trade-query" class="input" type="search" placeholder="Malzeme adı veya kodu" value="${esc(S.trade.query)}" data-input="commercialStock" autocomplete="off"></div>
+    </div>
+    <div id="commercial-stock-list" class="stack">${commercialStockRows(page, management)}</div></section>`;
+}
+function commercialStockRows(page, management) {
+  const query = S.trade.query.trim().toLocaleLowerCase('tr');
+  const matches = page.materials.filter(m => (management || m.stock[page.own_warehouse])
+    && [m.name, m.code].some(value => (value || '').toLocaleLowerCase('tr').includes(query)));
+  return matches.map(m => {
+    const quantity = management ? m.quantity : m.stock[page.own_warehouse];
+    const detail = `${tradeDecimal(quantity, 3)} ${m.unit}${m.code ? ' · ' + m.code : ''}`;
+    const critical = management && quantity < m.critical ? '<span class="pill warn">Kritik</span>' : '';
+    return `<article class="commercial-item stack">${tradeRow(m.name, detail, critical)}
+      ${management ? `<p class="muted">Alış ${tradeMoney(m.purchase)} · Satış ${tradeMoney(m.sale)} · Kritik seviye ${tradeDecimal(m.critical, 3)} ${esc(m.unit)}</p>
+        ${Object.keys(m.stock).length ? `<ul class="commercial-list">${page.warehouses.filter(w => m.stock[w.id]).map(w =>
+          `<li>${esc(w.name)} · ${tradeDecimal(m.stock[w.id], 3)} ${esc(m.unit)}</li>`).join('')}</ul>` : ''}
+        <div class="bar commercial-actions"><button class="btn" data-act="commercialMaterial" data-id="${m.id}">Düzenle</button>
+        ${m.code ? `<button class="btn" data-act="commercialLabel" data-id="${m.id}">QR etiketi</button>` : ''}</div>` : ''}
+    </article>`;
+  }).join('') || empty('archive', query ? 'Eşleşen malzeme yok' : management ? 'Malzeme kartı yok' : 'Zimmette malzeme yok');
+}
+function commercialMovesView(page) {
+  const storeName = id => page.warehouses.find(w => w.id === id)?.name || '—';
+  return `<section class="panel stack">
+    <form class="bar commercial-actions" data-form="commercialFilter">
+      ${tradeSelect('material', 'Malzeme', tradeOptions(page.materials.map(m => [m.id, m.name]), S.trade.filters.material, 'Tüm malzemeler'))}
+      <button class="btn">Filtrele</button>
+    </form>
+    ${page.moves.map(m => `<article class="commercial-item">${tradeRow(
+      `${TRADE_MOVE[m.kind]} · ${m.name} · ${tradeDecimal(m.quantity, 3)} ${m.unit}`,
+      `${storeName(m.source_id)} → ${storeName(m.destination_id)}${m.job_no ? ' · İE-' + String(m.job_no).padStart(4, '0') : ''}`)}
+      <p>${esc(m.reason)}</p><small class="muted">${esc(m.actor)} · ${dateTime(m.created_at)}</small></article>`).join('') || empty('archive', 'Stok hareketi yok')}
+    ${page.before ? '<button class="btn" data-act="commercialOlder">Daha eski hareketler</button>' : ''}
+  </section>`;
+}
+
+function modalCommercialMaterial(m) {
+  const item = m.item || {};
+  return mHead(ic('archive', 's'), item.id ? 'Malzeme kartını düzenle' : 'Malzeme ekle') + `<form class="stack commercial-form" data-form="commercialMaterial">
+    ${fld('trade-material-name', 'Malzeme adı', 'pen', 'name="name" maxlength="120" required', item.name)}
+    ${fld('trade-material-unit', 'Birim', 'list', 'name="unit" maxlength="24" placeholder="Adet, metre, kg" required', item.unit)}
+    ${fld('trade-material-code', 'Barkod / QR kodu', 'archive', 'name="code" maxlength="120"', item.code)}
+    <div class="commercial-fields">${tradeInput('purchase', 'Alış fiyatı (TL)', 2, item.purchase ?? 0)}
+    ${tradeInput('sale', 'Satış fiyatı (TL)', 2, item.sale ?? 0)}</div>
+    ${tradeInput('critical', 'Kritik stok seviyesi', 3, item.critical ?? 0)}
+    ${tradeSubmit()}</form>`;
+}
+function modalCommercialMove(m) {
+  const {materials, warehouses} = m.page;
+  const stores = warehouses.map(w => [w.id, w.name]);
+  return mHead(ic('swap', 's'), 'Stok hareketi') + `<form class="stack commercial-form" data-form="commercialMove">
+    ${tradeSelect('kind', 'Hareket türü', tradeOptions(Object.entries(TRADE_MOVE).filter(([id]) => id !== 'use'), 'in'), 'data-change="commercialMoveKind"')}
+    ${tradeSelect('material_id', 'Malzeme', tradeOptions(materials.map(r => [r.id, r.name]), '', 'Malzeme seç'), 'required')}
+    ${tradeSelect('warehouse_id', 'Depo', tradeOptions(stores, 'central'), 'required')}
+    <div data-trade-to hidden>${tradeSelect('to_id', 'Hedef depo', tradeOptions(stores, '', 'Depo seç'), 'disabled')}</div>
+    ${tradeInput('quantity', 'Miktar', 3)}
+    ${fld('trade-move-reason', 'Gerekçe', 'pen', 'name="reason" maxlength="300" required')}
+    ${tradeSubmit()}</form>`;
+}
+function modalCommercialWarehouse(m) {
+  const available = S.users.filter(u => u.active !== false && !m.page.warehouses.some(w => w.user_id === u.id));
+  return mHead(ic('archive', 's'), 'Zimmet deposu aç') + (available.length ?
+    `<form class="stack commercial-form" data-form="commercialWarehouse">
+    ${tradeSelect('user_id', 'Kişi', tradeOptions(available.map(u => [u.id, u.name]), '', 'Kişi seç'), 'required')}
+    ${tradeSubmit('Depoyu aç')}</form>` : empty('users', 'Aktif kişilerin zimmet deposu var'));
+}
+
+function commercialQuotesView(page) {
+  return `<section class="panel stack"><div class="bar"><button class="btn primary" data-act="commercialNewQuote">Teklif oluştur</button></div>
+    ${page.quotes.map(q => `<button class="ucard commercial-card" data-act="commercialQuote" data-id="${q.id}">
+      ${ic('report', 's')}<span><b>${esc(q.title)}</b><span class="sub">${esc(q.customer)} · ${tradeDateLabel(q.valid_until)}</span></span>
+      <span class="pill">${TRADE_QUOTE[q.status]}</span></button>`).join('') || empty('report', 'Teklif yok')}
+  </section>`;
+}
+function commercialQuoteLine(line, materials) {
+  const kind = line.kind || 'custom', material = kind === 'material';
+  return `<fieldset class="commercial-item stack" data-trade-line><legend>Teklif kalemi</legend>
+    <div class="commercial-fields">
+      ${tradeSelect('kind', 'Tür', tradeOptions(Object.entries(TRADE_LINE), kind), 'data-change="commercialLineKind"')}
+      <div data-trade-material ${material ? '' : 'hidden'}>${tradeSelect('material_id', 'Malzeme',
+        tradeOptions(materials.map(r => [r.id, r.name]), line.material_id, 'Malzeme seç'),
+        'data-change="commercialLineMaterial" ' + (material ? 'required' : 'disabled'))}</div>
+    </div>
+    <label class="field">Açıklama<input class="input" name="label" maxlength="160" value="${esc(line.label)}" ${material ? '' : 'required'}></label>
+    <div class="commercial-fields">
+      <label class="field">Birim<input class="input" name="unit" maxlength="24" value="${esc(line.unit)}" placeholder="Adet"></label>
+      ${tradeInput('quantity', 'Miktar', 3, line.quantity ?? 1000)}
+      ${tradeInput('unit_price', 'Birim fiyat (TL)', 2, line.unit_price ?? 0)}
+      ${tradeInput('discount_rate', 'İndirim (%)', 2, line.discount_rate ?? 0)}
+      ${tradeSelect('vat_rate', 'KDV', tradeOptions([0,1,10,20].map(v => [v, `%${v}`]), line.vat_rate ?? 20))}
+    </div>
+    <div><button class="btn" type="button" data-act="commercialRemoveLine">Kalemi kaldır</button></div>
+  </fieldset>`;
+}
+function commercialQuoteEdit(m) {
+  const q = m.quote, lines = q?.lines || [{}];
+  return `<form class="stack commercial-form" data-form="commercialQuote">
+    ${fld('trade-quote-title', 'Teklif başlığı', 'pen', 'name="title" maxlength="160" required', q?.title)}
+    ${tradeSelect('project_id', 'Müşteri', tradeCustomerOptions(q?.project_id, 'Müşteri seç'), 'required')}
+    ${tradeDate('valid_until', 'Son geçerlilik tarihi', q?.valid_until || dayStr(new Date(Date.now() + 30 * 86400000)), 'required')}
+    <div id="commercial-quote-lines" class="stack">${lines.map(line => commercialQuoteLine(line, m.materials)).join('')}</div>
+    <div><button class="btn" data-act="commercialAddLine" type="button">${ic('plus', 's')}Kalem ekle</button></div>
+    ${tradeSubmit('Taslağı kaydet')}</form>`;
+}
+function commercialTotals(data) {
+  return `<dl class="facts trade-totals">${[['subtotal', 'Ara toplam'], ['discount', 'İndirim'], ['vat', 'KDV'],
+    ['total', 'Genel toplam']].map(([key, title]) => `<div><dt>${title}</dt><dd>${tradeMoney(data[key])}</dd></div>`).join('')}</dl>`;
+}
+function commercialQuoteRows(lines) {
+  const headers = ['Kalem', 'Miktar', 'Birim fiyat', 'İndirim', 'KDV', 'Toplam'];
+  return `<div class="report-table"><table><thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>
+    ${lines.map(line => `<tr>${[`${TRADE_LINE[line.kind]} · ${line.label}`, `${tradeDecimal(line.quantity, 3)} ${line.unit}`,
+      tradeMoney(line.unit_price), `%${tradeDecimal(line.discount_rate, 2)}`, `%${line.vat_rate}`,
+      tradeMoney(line.total)].map((value, i) => `<td data-label="${headers[i]}">${esc(value)}</td>`).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+function modalCommercialQuote(m) {
+  const q = m.quote;
+  const head = mHead(ic('report', 's'), q ? esc(q.title) : 'Yeni teklif');
+  if (m.edit) return head + commercialQuoteEdit(m);
+  const actions = `<div class="bar commercial-actions">
+    ${q.editable ? '<button class="btn" data-act="commercialEditQuote">Taslağı düzenle</button>' : ''}
+    ${q.status === 'draft' ? '<button class="btn" data-act="commercialQuoteStatus" data-status="sent">Gönderildi olarak işaretle</button>' : ''}
+    ${q.status === 'sent' ? '<button class="btn" data-act="commercialQuoteStatus" data-status="rejected">Reddedildi olarak işaretle</button>' : ''}
+    ${q.status === 'approved' && !q.converted_at ? '<button class="btn primary" data-act="commercialConvert">İşe dönüştür</button>' : ''}
+    ${q.task_id ? `<button class="btn" data-act="commercialConvertedJob" data-id="${q.task_id}">İşi aç</button>` : ''}
+    ${q.status === 'approved' && q.totals.total > 0 ? '<button class="btn" data-act="commercialNewReceivable" data-source="quote">Alacak kaydet</button>' : ''}
+    <button class="btn" data-act="commercialPrintQuote">${ic('report', 's')}Teklif belgesi</button>
+  </div>`;
+  const links = `<div class="stack">
+    ${['draft', 'sent', 'approved'].includes(q.status) && q.valid_until >= todayStr() ? `<form class="bar commercial-actions" data-form="commercialLink">
+      ${tradeSelect('days', 'Bağlantı süresi', tradeOptions([[1,'1 gün'], [7,'7 gün'], [30,'30 gün']], 7))}
+      <button class="btn">Bağlantı oluştur</button></form>` : ''}
+    ${m.link ? `<div class="stack">
+      ${fld('trade-link', 'Müşteri teklif bağlantısı', 'share', 'readonly', m.link.url)}
+      <div class="bar"><button class="btn" data-act="commercialCopyLink">Bağlantıyı kopyala</button></div>
+    </div>` : ''}
+    ${q.links.map(link => tradeRow(link.active ? 'Etkin bağlantı' : link.revoked_at ? 'İptal edildi' : 'Kullanılamıyor',
+      `Son kullanım · ${dateTime(link.expires_at)}`, link.active ?
+        `<button class="btn" data-act="commercialRevokeLink" data-id="${link.id}">İptal et</button>` : '')).join('')}
+  </div>`;
+  return head + `<div class="stack commercial-form">
+    ${tradeRow(q.customer, `Geçerlilik · ${tradeDateLabel(q.valid_until)}`, `<span class="pill">${TRADE_QUOTE[q.status]}</span>`)}
+    ${q.approved_by ? `<p>Onaylayan · <b>${esc(q.approved_by)}</b> · ${dateTime(q.approved_at)}</p>` : ''}
+    ${commercialQuoteRows(q.lines)}${commercialTotals(q.totals)}${actions}${links}</div>`;
+}
+
+function viewCommercialPrint(print) {
+  const {terms, document: mark, material} = print;
+  return `<div class="stack commercial">
+    <div class="bar no-print commercial-actions"><button class="btn" data-act="commercialPrintClose">Geri</button>
+      <button class="btn primary" data-act="commercialPrint">Yazdır / PDF</button></div>
+    ${material ? `<article class="report trade-label"><h2>${esc(material.name)}</h2>
+      <div class="qr-code">${qrSvg(material.code)}</div><p>${esc(material.code)}</p></article>`
+      : `<article class="report delivery-page"><div class="rep-head">
+        <div><small>FotoTakip</small><h3>Teklif belgesi</h3></div>${documentMark(mark)}</div>
+        <h2>${esc(terms.title)}</h2>
+        <div class="delivery-facts"><div><small>Müşteri</small><b>${esc(terms.customer)}</b></div>
+          <div><small>Son geçerlilik tarihi</small><b>${tradeDateLabel(terms.valid_until)}</b></div></div>
+        ${commercialQuoteRows(terms.lines)}${commercialTotals(terms.totals)}</article>`}
+  </div>`;
+}
+
+function commercialReceivablesView(page) {
+  const f = S.trade.filters;
+  return `<section class="panel stack"><form class="commercial-fields" data-form="commercialFilter">
+      ${tradeSelect('status', 'Durum', tradeOptions(Object.entries(TRADE_RECEIVABLE), f.status, 'Tüm durumlar'))}
+      ${tradeSelect('customer', 'Müşteri', tradeCustomerOptions(f.customer, 'Tüm müşteriler'))}
+      ${tradeDate('due_from', 'Vade başlangıcı', f.due_from)}
+      ${tradeDate('due_to', 'Vade bitişi', f.due_to)}
+      <button class="btn">Filtrele</button>
+    </form>
+    ${page.receivables.map(r => `<button class="ucard commercial-card" data-act="commercialReceivable" data-id="${r.id}">
+      ${ic('report', 's')}<span><b>${esc(r.label)}</b><span class="sub">${esc(r.customer)} · ${tradeDateLabel(r.due)}</span>
+      <span class="sub">Kalan ${tradeMoney(r.remaining)}</span></span><span class="pill ${r.status === 'overdue' ? 'warn' : ''}">${TRADE_RECEIVABLE[r.status]}</span></button>`).join('') || empty('report', 'Eşleşen alacak yok')}
+  </section>`;
+}
+function modalCommercialReceivable(m) {
+  const r = m.record;
+  return mHead(ic('report', 's'), esc(r.label)) + `<div class="commercial-form stack">
+    ${tradeRow(r.customer, `Vade · ${tradeDateLabel(r.due)}`, `<span class="pill">${TRADE_RECEIVABLE[r.status]}</span>`)}
+    <dl class="facts trade-totals">
+      <div><dt>Alacak</dt><dd>${tradeMoney(r.amount)}</dd></div><div><dt>Ödenen</dt><dd>${tradeMoney(r.paid)}</dd></div>
+      <div><dt>Kalan</dt><dd>${tradeMoney(r.remaining)}</dd></div>
+    </dl>
+    ${r.remaining ? `<form class="stack commercial-item" data-form="commercialPayment"><h4>Ödeme kaydet</h4>
+      <div class="commercial-fields">${tradeInput('amount', 'Ödeme tutarı (TL)', 2)}
+        ${tradeDate('paid_on', 'Ödeme tarihi', todayStr(), 'required')}
+        ${tradeSelect('method', 'Yöntem', tradeOptions(Object.entries(TRADE_METHOD), '', 'Yöntem seç'), 'required')}</div>
+      ${fld('trade-payment-note', 'Not', 'pen', 'name="note" maxlength="300"')}
+      ${tradeSubmit('Ödemeyi kaydet')}</form>` : ''}
+    <h4>Ödemeler</h4>
+    ${r.payments.map(p => tradeRow(`${tradeMoney(p.amount)} · ${TRADE_METHOD[p.method]}`,
+      [tradeDateLabel(p.paid_on), p.actor, p.note].filter(Boolean).join(' · '))).join('') || '<p class="muted">Ödeme kaydı yok</p>'}
+  </div>`;
+}
+function modalCommercialNewReceivable(m) {
+  return mHead(ic('report', 's'), 'Fatura / alacak kaydı') + `<form class="stack commercial-form" data-form="commercialNewReceivable">
+    ${tradeRow(m.title, m.source === 'quote' ? 'Onaylı teklif' : 'İş')}
+    ${fld('trade-receivable-label', 'Fatura no veya başlık', 'report', 'name="label" maxlength="160"', m.title)}
+    ${tradeDate('due', 'Vade tarihi', '', 'required')}
+    ${m.amount == null ? tradeInput('amount', 'Alacak tutarı (TL)', 2) : `<p>Alacak tutarı · <b>${tradeMoney(m.amount)}</b></p>`}
+    ${tradeSubmit('Alacağı kaydet')}</form>`;
+}
+
+function jobCommercialSection(t) {
+  const state = S.trade.job;
+  const data = state?.id === t.id && state.data;
+  return `<section id="job-commercial" class="panel stack commercial">
+    <div class="sec-h"><h4>${ic('archive', 's')}İş malzemeleri</h4>
+      ${mine(t) ? '<button class="btn" data-act="commercialUse">Malzeme kullan</button>' : ''}</div>
+    ${state?.id === t.id && state.error ? `<div class="bar"><span class="muted">${esc(state.error)}</span>
+      <button class="btn" data-act="commercialJobRetry">Tekrar dene</button></div>` : ''}
+    ${data ? `
+      ${isMgr() ? `<div class="bar commercial-actions"><b>Malzeme maliyeti · ${tradeMoney(data.cost)}</b>
+        <button class="btn" data-act="commercialNewReceivable" data-source="task">Alacak kaydet</button></div>
+        ${data.plan.length ? `<h4>Tekliften gelen maliyet planı</h4>${commercialQuoteRows(data.plan)}` : ''}` : ''}
+      ${data.usage.map(u => tradeRow(`${u.name} · ${tradeDecimal(u.quantity, 3)} ${u.unit}`,
+        `${u.actor} · ${dateTime(u.created_at)} · ${u.reason}`, isMgr() ? `<b>${tradeMoney(u.cost)}</b>` : '')).join('')
+        || '<p class="muted">Malzeme kullanımı yok</p>'}` : ''}
+  </section>`;
+}
+async function loadJobCommercial(t, retry = false) {
+  if (!t || !S.settings.commercial_enabled) return;
+  const trade = S.trade, old = trade.job;
+  if (!retry && old?.id === t.id && old.version === t.version) return;
+  const state = {id: t.id, version: t.version};
+  trade.job = state;
+  try { state.data = await api('GET', `/api/commercial/tasks/${t.id}/materials`); }
+  catch (e) {
+    if (trade !== S.trade || state !== trade.job) return;
+    if (e.status === 401) return fail(e);
+    state.error = e.message;
+  }
+  const section = $('#job-commercial');
+  if (trade === S.trade && state === trade.job && S.open === t.id && section) section.outerHTML = jobCommercialSection(t);
+}
+function modalCommercialUsage(m) {
+  return mHead(ic('archive', 's'), 'İşe malzeme kullanımı') + (m.items.length ?
+    `<form class="commercial-form stack" data-form="commercialUse">
+      ${tradeSelect('material_id', 'Zimmetteki malzeme', tradeOptions(m.items.map(r =>
+        [r.id, `${r.name} · ${tradeDecimal(r.stock[m.warehouse], 3)} ${r.unit}`]), '', 'Malzeme seç'), 'required')}
+      ${tradeInput('quantity', 'Kullanılan miktar', 3)}
+      ${fld('trade-use-reason', 'Gerekçe', 'pen', 'name="reason" maxlength="300" required')}
+      ${tradeSubmit('Kullanımı kaydet')}</form>` : empty('archive', 'Zimmette malzeme yok'));
+}
+
+function openCommercialModal(kind, fields) {
+  S.modal = {kind, ...fields};
+  renderModal();
+}
+async function showCommercialQuote(id, edit = false) {
+  const trade = S.trade, modal = S.modal;
+  try {
+    const [quote, stock] = await Promise.all([
+      id ? api('GET', `/api/commercial/quotes/${id}`) : null,
+      edit ? api('GET', '/api/commercial/stock') : null
+    ]);
+    if (trade === S.trade && modal === S.modal) openCommercialModal('commercialQuote', {quote, edit, materials: stock?.materials});
+  } catch (e) { fail(e); }
+}
+async function showCommercialReceivable(id) {
+  const trade = S.trade, modal = S.modal;
+  try {
+    const record = await api('GET', `/api/commercial/receivables/${id}`);
+    if (trade === S.trade && modal === S.modal) openCommercialModal('commercialReceivable', {record});
+  } catch (e) { fail(e); }
+}
+async function submitCommercial(form, save, update, message) {
+  const button = form.querySelector('button[type=submit], button:not([type])');
+  if (form.dataset.saving) return;
+  form.dataset.saving = '1';
+  if (button) button.disabled = true;
+  const modal = S.modal;
+  try {
+    const result = await save(Object.fromEntries(new FormData(form)));
+    if (modal === S.modal) await update(result, modal);
+    if (message) toast(message);
+    await loadCommercial();
+  } catch (e) { fail(e); }
+  finally {
+    delete form.dataset.saving;
+    if (button) button.disabled = false;
+  }
+}
+function readCommercialLines(form) {
+  return [...form.querySelectorAll('[data-trade-line]')].map(line => {
+    const value = name => line.querySelector(`[name="${name}"]`).value;
+    return {kind: value('kind'), material_id: value('material_id'), label: value('label'), unit: value('unit'),
+      quantity: tradeScaled(value('quantity'), 3), unit_price: tradeScaled(value('unit_price'), 2),
+      discount_rate: tradeScaled(value('discount_rate'), 2), vat_rate: Number(value('vat_rate'))};
+  });
+}
+function setCommercialPrint(print) {
+  acts.modalClose();
+  S.trade.print = print;
+  renderMain();
+  window.scrollTo(0, 0);
+}
 const acts = {
+  commercialTab: a => {
+    Object.assign(S.trade, {tab: a.dataset.tab, page: null, error: '', filters: {}});
+    renderMain();
+    loadCommercial();
+  },
+  commercialReload: () => loadCommercial(),
+  commercialOlder: () => loadCommercial(true),
+  commercialMaterial: a => openCommercialModal('commercialMaterial', {item: S.trade.page.materials.find(m => m.id === a.dataset.id)}),
+  commercialMove: () => openCommercialModal('commercialMove', {page: S.trade.page}),
+  commercialWarehouse: () => openCommercialModal('commercialWarehouse', {page: S.trade.page}),
+  commercialLabel: a => setCommercialPrint({material: S.trade.page.materials.find(m => m.id === a.dataset.id)}),
+  commercialPrintClose: () => { S.trade.print = null; renderMain(); loadCommercial(); },
+  commercialPrint: () => { if (window.FotoPrint) window.FotoPrint.printReport(); else window.print(); },
+  commercialNewQuote: () => showCommercialQuote(null, true),
+  commercialQuote: a => showCommercialQuote(a.dataset.id),
+  commercialEditQuote: () => showCommercialQuote(S.modal.quote.id, true),
+  commercialAddLine: () => {
+    const list = $('#commercial-quote-lines');
+    if (list.children.length >= 100) return toast('Teklifte en fazla 100 kalem olabilir.');
+    list.insertAdjacentHTML('beforeend', commercialQuoteLine({}, S.modal.materials));
+    list.lastElementChild.querySelector('select').focus();
+  },
+  commercialRemoveLine: a => {
+    const row = a.closest('[data-trade-line]');
+    if (row.parentElement.children.length === 1) return toast('Teklifte en az bir kalem olmalı.');
+    row.remove();
+  },
+  commercialQuoteStatus: async a => {
+    const m = S.modal, status = a.dataset.status;
+    a.disabled = true;
+    try {
+      await api('POST', `/api/commercial/quotes/${m.quote.id}/status`, {status});
+      if (m === S.modal) await showCommercialQuote(m.quote.id);
+      loadCommercial();
+    } catch (e) { fail(e); }
+    finally { a.disabled = false; }
+  },
+  commercialCopyLink: async () => {
+    const field = $('#trade-link');
+    try { await navigator.clipboard.writeText(field.value); toast('Bağlantı kopyalandı'); }
+    catch { field.focus(); field.select(); }
+  },
+  commercialRevokeLink: async a => {
+    if (!confirm('Teklif bağlantısı iptal edilsin mi?')) return;
+    const m = S.modal;
+    a.disabled = true;
+    try {
+      await api('DELETE', `/api/commercial/quotes/${m.quote.id}/links/${a.dataset.id}`);
+      if (m === S.modal) await showCommercialQuote(m.quote.id);
+      toast('Bağlantı iptal edildi');
+    } catch (e) { fail(e); }
+    finally { a.disabled = false; }
+  },
+  commercialPrintQuote: async a => {
+    const m = S.modal;
+    a.disabled = true;
+    try {
+      const doc = await api('POST', `/api/commercial/quotes/${m.quote.id}/document`);
+      if (m === S.modal) setCommercialPrint(doc);
+    } catch (e) { fail(e); }
+    finally { a.disabled = false; }
+  },
+  commercialConvert: async a => {
+    const m = S.modal;
+    a.disabled = true;
+    try {
+      const job = await api('POST', `/api/commercial/quotes/${m.quote.id}/convert`);
+      await reload();
+      if (m === S.modal) acts.commercialConvertedJob({dataset: {id: job.id}});
+      toast('Tekliften iş oluşturuldu');
+    } catch (e) { fail(e); }
+    finally { a.disabled = false; }
+  },
+  commercialConvertedJob: a => { acts.modalClose(); acts.open(a); },
+  commercialReceivable: a => showCommercialReceivable(a.dataset.id),
+  commercialNewReceivable: a => {
+    const source = a.dataset.source;
+    const q = S.modal?.quote, t = task(S.open);
+    if (source === 'quote') openCommercialModal('commercialNewReceivable', {source, id:q.id, title:q.title, amount:q.totals.total});
+    else {
+      const plan = S.trade.job?.data?.plan;
+      openCommercialModal('commercialNewReceivable', {source, id:t.id, title:t.title,
+        amount: plan?.length ? plan.reduce((sum, line) => sum + line.total, 0) : null});
+    }
+  },
+  commercialUse: async () => {
+    const trade = S.trade, id = S.open, modal = S.modal;
+    try {
+      const stock = await api('GET', '/api/commercial/stock');
+      if (trade === S.trade && id === S.open && modal === S.modal) {
+        openCommercialModal('commercialUsage', {id, warehouse: stock.own_warehouse,
+          items: stock.materials.filter(r => r.stock[stock.own_warehouse])});
+      }
+    } catch (e) { fail(e); }
+  },
+  commercialJobRetry: () => loadJobCommercial(task(S.open), true),
   childTask: () => duplicateJob(true),
   cloneTask: () => duplicateJob(false),
   resetFilters: () => { S.filters=null; S.quick=''; S.filtersOpen=false; renderMain(); },
@@ -2709,8 +3239,8 @@ const acts = {
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },
-  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin') loadAdminTab(); },
-  admTab: a => { S.admTab = a.dataset.tab; render(); loadAdminTab(); },
+  go: a => { S.view = a.dataset.view; S.trade.print = null; S.reportTask = null; S.reports=null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin') loadAdminTab(); if (S.view === 'stock') loadCommercial(); },
+  admTab: a => { S.admTab = a.dataset.tab; S.trade.print = null; render(); loadAdminTab(); },
   refreshRatings: loadLowRatings,
   admArch: () => { S.admArch = !S.admArch; render(); },
   admNew: a => { S.modal = { kind: a.dataset.kind }; renderModal(); },
@@ -2996,6 +3526,34 @@ async function saveInteg(body, msg) {
   return true;
 }
 const changes = {
+  commercialSetting: async el => {
+    el.disabled = true;
+    const result = await run(() => api('PATCH', '/api/settings', {commercial_enabled: el.checked}),
+      el.checked ? 'Ticari modüller açıldı' : 'Ticari modüller kapatıldı');
+    if (!result) { el.checked = !el.checked; el.disabled = false; }
+  },
+  commercialMoveKind: el => {
+    const form = el.form, isTransfer = el.value === 'transfer';
+    form.querySelector('[data-trade-to]').hidden = !isTransfer;
+    form.elements.to_id.disabled = !isTransfer;
+    form.elements.to_id.required = isTransfer;
+    form.elements.quantity.closest('label').firstChild.textContent = el.value === 'adjust' ? 'Yeni stok miktarı' : 'Miktar';
+  },
+  commercialLineKind: el => {
+    const row = el.closest('[data-trade-line]'), material = el.value === 'material';
+    row.querySelector('[data-trade-material]').hidden = !material;
+    row.querySelector('[name=material_id]').disabled = !material;
+    row.querySelector('[name=material_id]').required = material;
+    row.querySelector('[name=label]').required = !material;
+  },
+  commercialLineMaterial: el => {
+    const material = S.modal.materials.find(r => r.id === el.value);
+    if (!material) return;
+    const row = el.closest('[data-trade-line]');
+    row.querySelector('[name=label]').value = material.name;
+    row.querySelector('[name=unit]').value = material.unit;
+    row.querySelector('[name=unit_price]').value = tradeDecimal(material.sale, 2);
+  },
   allTasks: el => el.form.querySelectorAll('[name=ids]').forEach(x=>x.checked=el.checked),
   bulkField: el => { el.form.querySelector('.bulk-value').innerHTML=bulkValue(el.value); },
   tunMode: el => { S.integMode = el.value; renderIntegrations(); },
@@ -3056,6 +3614,41 @@ const changes = {
   skIcon: el => { const c = el.closest('form')?.querySelector(`input[name="ms-color"][value="${el.dataset.color}"]`); if (c) c.checked = true; }
 };
 const forms = {
+  commercialFilter: form => { S.trade.filters = Object.fromEntries(new FormData(form)); loadCommercial(); },
+  commercialMaterial: form => submitCommercial(form, values => {
+    const body = {...values, critical: tradeScaled(values.critical, 3),
+      purchase: tradeScaled(values.purchase, 2), sale: tradeScaled(values.sale, 2)};
+    const id = S.modal.item?.id;
+    return id ? api('PATCH', `/api/commercial/materials/${id}`, body) : api('POST', '/api/commercial/materials', body);
+  }, acts.modalClose, 'Malzeme kartı kaydedildi'),
+  commercialMove: form => submitCommercial(form, values =>
+    api('POST', '/api/commercial/moves', {...values, quantity: tradeScaled(values.quantity, 3)}),
+    acts.modalClose, 'Stok hareketi kaydedildi'),
+  commercialWarehouse: form => submitCommercial(form, values => api('POST', '/api/commercial/warehouses', values),
+    acts.modalClose, 'Zimmet deposu açıldı'),
+  commercialUse: form => submitCommercial(form, values =>
+    api('POST', `/api/commercial/tasks/${S.modal.id}/materials`, {...values, quantity: tradeScaled(values.quantity, 3)}),
+    (_, m) => { acts.modalClose(); if (S.open === m.id) loadJobCommercial(task(m.id), true); }, 'Malzeme kullanımı kaydedildi'),
+  commercialQuote: form => submitCommercial(form, values => {
+    const body = {title: values.title, project_id: values.project_id, valid_until: values.valid_until, lines: readCommercialLines(form)};
+    const id = S.modal.quote?.id;
+    return id ? api('PATCH', `/api/commercial/quotes/${id}`, body) : api('POST', '/api/commercial/quotes', body);
+  }, quote => openCommercialModal('commercialQuote', {quote}), 'Teklif kaydedildi'),
+  commercialLink: form => submitCommercial(form, values =>
+    api('POST', `/api/commercial/quotes/${S.modal.quote.id}/links`, {days: Number(values.days)}),
+    async (link, m) => {
+      m.link = link;
+      renderModal();
+      const quote = await api('GET', `/api/commercial/quotes/${m.quote.id}`);
+      if (m === S.modal) { m.quote = quote; renderModal(); $('#trade-link')?.select(); }
+    }, 'Teklif bağlantısı oluşturuldu'),
+  commercialNewReceivable: form => submitCommercial(form, values =>
+    api('POST', '/api/commercial/receivables', {label: values.label, due: values.due, source: S.modal.source, source_id: S.modal.id,
+      amount: values.amount === undefined ? undefined : tradeScaled(values.amount, 2)}),
+    r => showCommercialReceivable(r.id), 'Alacak kaydedildi'),
+  commercialPayment: form => submitCommercial(form, values =>
+    api('POST', `/api/commercial/receivables/${S.modal.record.id}/payments`, {...values, amount: tradeScaled(values.amount, 2)}),
+    (_, m) => showCommercialReceivable(m.record.id), 'Ödeme kaydedildi'),
   createTaskShare,
   shareNote: saveShareNote,
   taskTemplate: async form => {
@@ -3212,6 +3805,11 @@ document.addEventListener('input', e => {
   if (k === 'cmp') { const v = e.target.value; $('#cmp-after').style.clipPath = `inset(0 0 0 ${v}%)`; $('#cmp-bar').style.left = v + '%'; $('#cmp-knob').style.left = v + '%'; }
   if (k === 'mapSearch') { S.mapQ = e.target.value; S.mapDetail = false; updateMapLayers(); renderMapPanel(); return; }
   if (k === 'admQ') { S.admQ = e.target.value; render(); return; }
+  if (k === 'commercialStock') {
+    S.trade.query = e.target.value;
+    $('#commercial-stock-list').innerHTML = commercialStockRows(S.trade.page, S.view === 'admin');
+    return;
+  }
   if (k === 'search') {
     S.q = e.target.value; clearTimeout(searchTimer);
     searchTimer = setTimeout(async () => {

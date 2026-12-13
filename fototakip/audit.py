@@ -24,7 +24,7 @@ SECRET = "••••"  # gizli değerin yerine yazılır
 NOISE_PER_MINUTE = 60
 
 GROUPS = {"security": "Güvenlik", "users": "Kişiler", "settings": "Ayarlar", "customers": "Müşteriler",
-          "tasks": "İşler", "data": "Yedek ve veri"}
+          "tasks": "İşler", "data": "Yedek ve veri", "commercial": "Ticari modüller"}
 
 # eylem → (grup, Türkçe ad)
 ACTIONS = {
@@ -57,6 +57,18 @@ ACTIONS = {
     "template_deleted": ("tasks", "İş şablonunu sildi"),
     "share_created": ("tasks", "Takip bağlantısı oluşturdu"),
     "share_revoked": ("tasks", "Takip bağlantısını iptal etti"),
+    "material_created": ("commercial", "Malzeme kartı ekledi"),
+    "material_updated": ("commercial", "Malzeme kartını düzenledi"),
+    "warehouse_created": ("commercial", "Zimmet deposu açtı"),
+    "stock_moved": ("commercial", "Stok hareketi kaydetti"),
+    "quote_created": ("commercial", "Teklif oluşturdu"),
+    "quote_updated": ("commercial", "Teklifi düzenledi"),
+    "quote_status": ("commercial", "Teklif durumunu değiştirdi"),
+    "quote_link_created": ("commercial", "Teklif bağlantısı oluşturdu"),
+    "quote_link_revoked": ("commercial", "Teklif bağlantısını iptal etti"),
+    "quote_converted": ("commercial", "Teklifi işe dönüştürdü"),
+    "receivable_created": ("commercial", "Alacak kaydetti"),
+    "payment_created": ("commercial", "Ödeme kaydetti"),
     "document_issued": ("data", "Belge düzenledi"),
     "report_schedule": ("settings", "Otomatik rapor ayarını değiştirdi"),
     "automatic_report": ("data", "Otomatik rapor oluşturdu"),

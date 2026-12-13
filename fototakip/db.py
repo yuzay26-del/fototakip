@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 SCHEMA = """
 CREATE TABLE users (
@@ -439,9 +439,99 @@ MIGRATIONS = {
     DROP TABLE notices;
     ALTER TABLE notices_new RENAME TO notices
     """,
+    13: """
+    INSERT OR IGNORE INTO settings(key,value) VALUES ('commercial_enabled','0');
+    CREATE TABLE materials (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, code TEXT COLLATE NOCASE UNIQUE,
+        critical INTEGER NOT NULL CHECK(critical >= 0),
+        purchase INTEGER NOT NULL CHECK(purchase >= 0), sale INTEGER NOT NULL CHECK(sale >= 0)
+    );
+    CREATE TABLE warehouses (
+        id TEXT PRIMARY KEY, user_id TEXT UNIQUE REFERENCES users(id),
+        CHECK((id = 'central') = (user_id IS NULL))
+    );
+    INSERT INTO warehouses(id) VALUES ('central');
+    CREATE TABLE stock_moves (
+        id TEXT PRIMARY KEY, material_id TEXT NOT NULL REFERENCES materials(id),
+        source_id TEXT REFERENCES warehouses(id), destination_id TEXT REFERENCES warehouses(id),
+        kind TEXT NOT NULL CHECK(kind IN ('in','out','transfer','use','adjust')),
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        unit_cost INTEGER NOT NULL CHECK(unit_cost >= 0), cost INTEGER NOT NULL CHECK(cost >= 0),
+        task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, job_no INTEGER,
+        actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, reason TEXT NOT NULL,
+        CHECK(source_id IS NOT NULL OR destination_id IS NOT NULL),
+        CHECK(source_id IS NULL OR destination_id IS NULL OR source_id <> destination_id)
+    );
+    CREATE INDEX stock_moves_source ON stock_moves(material_id,source_id);
+    CREATE INDEX stock_moves_destination ON stock_moves(material_id,destination_id);
+    CREATE INDEX stock_moves_task ON stock_moves(task_id);
+    CREATE TABLE quotes (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+        title TEXT NOT NULL, customer_name TEXT NOT NULL, valid_until TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('draft','sent','approved','rejected')),
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        approved_at TEXT, approved_by TEXT,
+        task_id TEXT UNIQUE REFERENCES tasks(id) ON DELETE SET NULL, converted_at TEXT
+    );
+    CREATE INDEX quotes_customer ON quotes(project_id);
+    CREATE TABLE quote_lines (
+        quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('labor','material','custom')), label TEXT NOT NULL,
+        material_id TEXT REFERENCES materials(id), unit TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK(quantity > 0), unit_price INTEGER NOT NULL CHECK(unit_price >= 0),
+        discount_rate INTEGER NOT NULL CHECK(discount_rate BETWEEN 0 AND 10000),
+        vat_rate INTEGER NOT NULL CHECK(vat_rate IN (0,1,10,20)),
+        PRIMARY KEY(quote_id,position)
+    );
+    CREATE TABLE quote_links (
+        id TEXT PRIMARY KEY, quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT
+    );
+    CREATE INDEX quote_links_quote ON quote_links(quote_id);
+    CREATE TABLE task_cost_plan (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+        kind TEXT NOT NULL, label TEXT NOT NULL, material_id TEXT REFERENCES materials(id),
+        unit TEXT NOT NULL, quantity INTEGER NOT NULL, unit_price INTEGER NOT NULL,
+        discount_rate INTEGER NOT NULL, vat_rate INTEGER NOT NULL,
+        PRIMARY KEY(task_id,position)
+    );
+    CREATE TABLE receivables (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+        task_id TEXT UNIQUE REFERENCES tasks(id) ON DELETE SET NULL, job_no INTEGER,
+        quote_id TEXT UNIQUE REFERENCES quotes(id),
+        label TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount > 0),
+        due TEXT NOT NULL, created_at TEXT NOT NULL, reminded_on TEXT
+    );
+    CREATE INDEX receivables_customer ON receivables(project_id);
+    CREATE INDEX receivables_due ON receivables(due);
+    CREATE TABLE payments (
+        id TEXT PRIMARY KEY, receivable_id TEXT NOT NULL REFERENCES receivables(id),
+        paid_on TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount > 0),
+        method TEXT NOT NULL CHECK(method IN ('cash','transfer','card','other')),
+        note TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE INDEX payments_receivable ON payments(receivable_id);
+    CREATE TABLE notices_new (
+        id TEXT PRIMARY KEY, sender TEXT REFERENCES users(id),
+        title TEXT NOT NULL, message TEXT NOT NULL, due INTEGER NOT NULL,
+        require_ack INTEGER NOT NULL, created_at TEXT NOT NULL,
+        rating_id TEXT UNIQUE REFERENCES satisfaction(share_id) ON DELETE CASCADE,
+        hold_task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+        hold_day TEXT,
+        commercial_kind TEXT CHECK(commercial_kind IN ('stock','receivable')),
+        UNIQUE (hold_task_id,hold_day),
+        CHECK ((sender IS NOT NULL) + (rating_id IS NOT NULL) + (hold_task_id IS NOT NULL) +
+               (commercial_kind IS NOT NULL) = 1),
+        CHECK ((hold_task_id IS NULL) = (hold_day IS NULL))
+    );
+    INSERT INTO notices_new(id,sender,title,message,due,require_ack,created_at,rating_id,hold_task_id,hold_day)
+        SELECT id,sender,title,message,due,require_ack,created_at,rating_id,hold_task_id,hold_day FROM notices;
+    DROP TABLE notices;
+    ALTER TABLE notices_new RENAME TO notices
+    """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.
-REBUILD_MIGRATIONS = {4, 10, 12}
+REBUILD_MIGRATIONS = {4, 10, 12, 13}
 
 # SQLite aynı anda tek yazıcıya izin verir; yazmaları süreç içinde sıraya sokuyoruz.
 WRITE_LOCK = threading.RLock()

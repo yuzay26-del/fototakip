@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 
-from . import __version__, ai_review, audit, auth, backups, db, documents, geo, images, perms, reports, secrets, signing, tunnel
+from . import __version__, ai_review, audit, auth, backups, commercial, db, documents, geo, images, perms, reports, secrets, signing, tunnel
 
 STATUSES = ("open", "progress", "hold", "review", "done")
 STATUS_NAMES = {"open": "Açık", "progress": "Devam ediyor", "hold": "Beklemede",
@@ -374,7 +374,7 @@ def inbox_notices(con, user, nid=None):
     rows = con.execute("""SELECT n.id, n.sender, n.title, n.message, n.due, n.require_ack, n.created_at,
             r.delivered, r.opened, r.confirmed, COALESCE(u.name, 'Sistem') AS name,
             u.role, u.active, t.id AS task_id, t.assignee_id, t.created_by, t.deleted_at,
-            run.notice_id AS report_id, n.hold_task_id,
+            run.notice_id AS report_id, n.hold_task_id, n.commercial_kind,
             a.role AS assignee_role, a.lead_id
         FROM recipients r JOIN notices n ON n.id=r.notice_id LEFT JOIN users u ON n.sender=u.id
         LEFT JOIN share_links s ON s.id=n.rating_id LEFT JOIN tasks t ON t.id=COALESCE(n.hold_task_id,s.task_id)
@@ -383,7 +383,10 @@ def inbox_notices(con, user, nid=None):
         WHERE r.user_id=? AND n.due<=? AND (? IS NULL OR n.id=?) ORDER BY n.due DESC""",
         (user["id"], int(time.time()), nid, nid))
     for r in rows:
-        if r["report_id"]:
+        if r["commercial_kind"]:
+            if not perms.is_admin(user) or not commercial.enabled(con):
+                continue
+        elif r["report_id"]:
             if not perms.is_admin(user) or r["sender"] != user["id"]:
                 continue
         elif r["hold_task_id"]:
@@ -554,6 +557,7 @@ def bootstrap(req):
             "task_templates": template_rows(con) if perms.can_manage_customers(user) else [],
             "settings": {"task_rights": perms.task_matrix(con), "auto_rule": db.setting(con, "auto_rule", "1") == "1",
                          "ai_enabled": db.setting(con, "ai_enabled", "0") == "1", "trash_days": trash_days(con),
+                         "commercial_enabled": commercial.enabled(con),
                          **{k: db.setting(con, k, "1") == "1" for k in BG_SETTINGS}},
             "server_time": db.now(), "version": __version__}
 
@@ -943,7 +947,9 @@ def project_profile(req):
             FROM tasks t JOIN signatures s ON s.task_id = t.id
             WHERE {scope} AND t.status = 'done'
             ORDER BY closed_at DESC, t.no DESC""", (f"Durumu “{STATUS_NAMES['done']}” yaptı%", *args))]
-    return {"project": dict(project), "stats": dict(stats), "tasks": tasks, "photos": photos,
+        balance = ({"balance": commercial.customer_balance(con, pid), "currency": "TRY"}
+                   if perms.is_admin(user) and commercial.enabled(con) else {})
+    return {"project": dict(project), "stats": dict(stats), "tasks": tasks, "photos": photos, **balance,
             "warranties": warranties, "documents": documents, "satisfaction": dict(satisfaction)}
 
 
@@ -1139,6 +1145,9 @@ def delete_project(req):
         p = req.con.execute("SELECT name FROM projects WHERE id = ?", (req.match["pid"],)).fetchone()
         if not p:
             raise ApiError(404, "not_found", "Müşteri bulunamadı.")
+        if req.con.execute("""SELECT 1 FROM quotes WHERE project_id=?
+            UNION ALL SELECT 1 FROM receivables WHERE project_id=? LIMIT 1""", (req.match["pid"], req.match["pid"])).fetchone():
+            raise ApiError(409, "has_commercial_records", "Bu müşterinin ticari kayıtları var. Müşteriyi arşivle.")
         req.con.execute("DELETE FROM projects WHERE id = ?", (req.match["pid"],))
         audit.record(req.con, req.user["id"], "customer_deleted", f"project:{req.match['pid']}", p["name"])
     req.publish({"type": "projects"})
@@ -1189,6 +1198,11 @@ def update_settings(req):
                  f"İş yetkisi · {perms.ROLE_NAMES[role]} · {RIGHT_NAMES[action]}")
         if "auto_rule" in body:
             flag("auto_rule", body["auto_rule"], "Otomatik onaya taşı")
+        if commercial.SETTING in body:
+            need_owner(req)
+            if type(body[commercial.SETTING]) is not bool:
+                raise ApiError(400, "commercial_setting", "Ticari modüller için açık veya kapalı seç.")
+            flag(commercial.SETTING, body[commercial.SETTING], "Ticari modüller", default="0")
         if "trash_days" in body:
             need_owner(req)
             if type(body["trash_days"]) is not int or body["trash_days"] not in TRASH_DAYS:
@@ -2583,8 +2597,10 @@ def verify_document(req):
         if not row:
             raise missing
         scope = json.loads(row["scope"])
+        if scope.get("kind") == "quote" and not commercial.enabled(req.con):
+            raise missing
         current = documents.source(req.con, scope)
-        if row["job_no"] is not None and current["tasks"] == [None]:
+        if current is None or (row["job_no"] is not None and current["tasks"] == [None]):
             raise missing
         unchanged = hmac.compare_digest(row["content_hash"], documents.digest(documents.canonical(current)))
     return {"status": "Geçerli" if unchanged else "Belge sonradan değişti",
@@ -2904,3 +2920,618 @@ def reset_user_password(req):
         audit.record(req.con, req.user["id"], "password_reset", f"user:{target['id']}", user_label(target),
                      [("Parola", audit.SECRET, audit.SECRET), ("Oturumlar", None, "Kapatıldı")])
     return {"ok": True}
+
+
+# ---------- ticari modüller: malzeme ve stok ----------
+
+def need_commercial(con):
+    if not commercial.enabled(con):
+        raise ApiError(404, "not_found", "Böyle bir uç nokta yok.")
+
+
+def bounded_integer(value, label, maximum, minimum=0):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ApiError(400, "bad_number", f"{label} için geçerli bir değer gir.")
+    return value
+
+
+def commercial_choice(value, choices, label):
+    if value not in choices:
+        raise ApiError(400, "bad_choice", f"{label} için geçerli bir seçenek seç.")
+    return value
+
+
+def commercial_id(body, key):
+    value = body.get(key)
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_]{1,64}", value):
+        raise ApiError(400, "bad_id", "Geçerli bir kayıt seç.")
+    return value
+
+
+def commercial_material(con, mid):
+    row = con.execute("SELECT * FROM materials WHERE id=?", (mid,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "Malzeme bulunamadı.")
+    return row
+
+
+@route("GET", "/api/commercial/stock")
+def commercial_stock(req):
+    """Yönetici tüm depoları, diğer roller yalnızca kendi zimmetindeki stoğu görür."""
+    con = req.con
+    with con:
+        con.execute("BEGIN")
+        need_commercial(con)
+        admin = perms.is_admin(req.user)
+        own = commercial.own_warehouse(con, req.user["id"])
+        stores = con.execute("""SELECT w.id,w.user_id,u.name AS person FROM warehouses w
+            LEFT JOIN users u ON u.id=w.user_id ORDER BY w.user_id IS NOT NULL,u.name,w.id""") if admin else ()
+        warehouses = [dict(id=row["id"], user_id=row["user_id"], name=commercial.store_label(row)) for row in stores]
+        rows = list(commercial.stock_rows(con, None if admin else own["id"])) if admin or own else []
+        stock = {}
+        for row in rows:
+            stock.setdefault(row["material_id"], {})[row["warehouse_id"]] = row["quantity"]
+        query = tr_key(req.query.get("q", "").strip())
+        items = []
+        for material in con.execute("SELECT * FROM materials ORDER BY name,id"):
+            amounts = stock.get(material["id"], {})
+            if not admin and not amounts:
+                continue
+            if query and not any(query in tr_key(material[k] or "") for k in ("name", "code")):
+                continue
+            keys = material.keys() if admin else ("id", "name", "unit", "code")
+            items.append({**{k: material[k] for k in keys}, "stock": amounts, "quantity": sum(amounts.values())})
+        return {"materials": items, "warehouses": warehouses, "own_warehouse": own["id"] if own else None}
+
+
+@route("POST", "/api/commercial/materials")
+@route("PATCH", r"/api/commercial/materials/(?P<mid>\w+)")
+def edit_commercial_material(req):
+    need_manager(req)
+    con, body = req.con, req.json()
+    mid = req.match.get("mid")
+    with db.tx(con):
+        need_commercial(con)
+        before = dict(commercial_material(con, mid)) if mid else {}
+        data = {**before, **body}
+        name = text_field(data, "name", max_len=120)
+        unit = text_field(data, "unit", max_len=24)
+        code = text_field(data, "code", required=False, max_len=120) or None
+        critical = bounded_integer(data.get("critical", 0), "Kritik seviye", commercial.MAX_QUANTITY)
+        purchase = bounded_integer(data.get("purchase", 0), "Alış fiyatı", commercial.MAX_PRICE)
+        sale = bounded_integer(data.get("sale", 0), "Satış fiyatı", commercial.MAX_PRICE)
+        if code and con.execute("SELECT 1 FROM materials WHERE code=? AND id<>?", (code, mid or "")).fetchone():
+            raise ApiError(409, "duplicate_code", "Bu kod başka bir malzemeye ait.")
+        mid = mid or db.new_id()
+        con.execute("""INSERT INTO materials(id,name,unit,code,critical,purchase,sale) VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,unit=excluded.unit,code=excluded.code,
+            critical=excluded.critical,purchase=excluded.purchase,sale=excluded.sale""",
+                    (mid, name, unit, code, critical, purchase, sale))
+        after = dict(commercial_material(con, mid))
+        labels = {"name": "Ad", "unit": "Birim", "code": "Kod", "critical": "Kritik seviye (binde)",
+                  "purchase": "Alış fiyatı (kuruş)", "sale": "Satış fiyatı (kuruş)"}
+        diff = [(label, before.get(k), after[k]) for k, label in labels.items() if before.get(k) != after[k]]
+        if diff:
+            audit.record(con, req.user["id"], "material_updated" if before else "material_created", mid, name, diff)
+    req.publish({"type": "refresh"})
+    return after
+
+
+@route("POST", "/api/commercial/warehouses")
+def create_commercial_warehouse(req):
+    need_manager(req)
+    uid = commercial_id(req.json(), "user_id")
+    con = req.con
+    with db.tx(con):
+        need_commercial(con)
+        person = con.execute("SELECT name FROM users WHERE id=? AND active=1", (uid,)).fetchone()
+        if not person:
+            raise ApiError(404, "not_found", "Kişi bulunamadı.")
+        existing = commercial.own_warehouse(con, uid)
+        if existing:
+            return {"id": existing["id"]}
+        wid = db.new_id()
+        con.execute("INSERT INTO warehouses(id,user_id) VALUES (?,?)", (wid, uid))
+        audit.record(con, req.user["id"], "warehouse_created", wid, person["name"])
+    req.publish({"type": "refresh"})
+    return {"id": wid}
+
+
+def commercial_warehouse(con, wid):
+    row = con.execute("SELECT * FROM warehouses WHERE id=?", (wid,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "Depo bulunamadı.")
+    return row["id"]
+
+
+def record_stock_move(req, material, kind, quantity, source, destination, reason, task=None):
+    con, uid = req.con, req.user["id"]
+    if source and commercial.balance(con, material["id"], source) < quantity:
+        raise ApiError(409, "negative_stock", "Depodaki stok bu işlem için yetersiz.")
+    before = commercial.balance(con, material["id"])
+    cost = commercial.half_up(quantity * material["purchase"], commercial.UNIT_SCALE)
+    mid, now = db.new_id(), db.now()
+    con.execute("""INSERT INTO stock_moves(id,material_id,source_id,destination_id,kind,quantity,unit_cost,cost,
+        task_id,job_no,actor_id,created_at,reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (mid, material["id"], source, destination, kind, quantity, material["purchase"], cost,
+                 task["id"] if task else None, task["no"] if task else None, uid, now, reason))
+    after = before + quantity * (int(destination is not None) - int(source is not None))
+    if after < material["critical"] <= before:
+        amount = f"{after // 1000},{after % 1000:03d}".rstrip("0").rstrip(",")
+        commercial.manager_notice(con, "stock", "Kritik stok", f"{material['name']} · {amount} {material['unit']}")
+    kinds = {"in": "Giriş", "out": "Çıkış", "transfer": "Transfer", "use": "İşe kullanım", "adjust": "Düzeltme"}
+    audit.record(con, uid, "stock_moved", mid, material["name"],
+                 [("Hareket", None, kinds[kind]), ("Miktar (binde)", None, quantity),
+                  ("Kaynak depo", None, source), ("Hedef depo", None, destination),
+                  ("İş", None, wo(task["no"]) if task else None)], reason=reason)
+    return mid
+
+
+@route("GET", "/api/commercial/moves")
+def list_commercial_moves(req):
+    need_manager(req)
+    before = req.query.get("before")
+    if before is not None:
+        if not re.fullmatch(r"[0-9]{1,18}", before):
+            raise ApiError(400, "bad_cursor", "Geçersiz hareket sayfası.")
+        before = int(before)
+    with req.con:
+        req.con.execute("BEGIN")
+        need_commercial(req.con)
+        mid = req.query.get("material")
+        if mid:
+            commercial_material(req.con, mid)
+        rows = req.con.execute("""SELECT s.rowid AS cursor,s.*,m.name,m.unit,u.name AS actor FROM stock_moves s
+            JOIN materials m ON m.id=s.material_id JOIN users u ON u.id=s.actor_id
+            WHERE (? IS NULL OR s.material_id=?) AND (? IS NULL OR s.rowid<?)
+            ORDER BY s.rowid DESC LIMIT 101""", (mid, mid, before, before)).fetchall()
+        return {"moves": [{k: row[k] for k in row.keys() if k != "cursor"} for row in rows[:100]],
+                "before": str(rows[99]["cursor"]) if len(rows) > 100 else None}
+
+
+@route("POST", "/api/commercial/moves")
+def create_commercial_move(req):
+    need_manager(req)
+    body, con = req.json(), req.con
+    kind = commercial_choice(body.get("kind"), ("in", "out", "transfer", "adjust"), "Hareket türü")
+    reason = text_field(body, "reason", max_len=300)
+    raw_quantity = body.get("quantity")
+    if kind == "adjust" and type(raw_quantity) is int and raw_quantity < 0:
+        raise ApiError(409, "negative_stock", "Depo stoğu sıfırın altına inemez.")
+    quantity = bounded_integer(raw_quantity, "Miktar", commercial.MAX_QUANTITY, int(kind != "adjust"))
+    with db.tx(con):
+        need_commercial(con)
+        material = commercial_material(con, commercial_id(body, "material_id"))
+        warehouse = commercial_warehouse(con, commercial_id(body, "warehouse_id"))
+        source = warehouse if kind in ("out", "transfer") else None
+        destination = warehouse if kind == "in" else None
+        if kind == "transfer":
+            destination = commercial_warehouse(con, commercial_id(body, "to_id"))
+            if source == destination:
+                raise ApiError(400, "same_warehouse", "Transfer için farklı iki depo seç.")
+        if kind == "adjust":
+            delta = quantity - commercial.balance(con, material["id"], warehouse)
+            if delta == 0:
+                raise ApiError(400, "no_adjustment", "Depo stoğu zaten bu miktarda.")
+            source, destination = (warehouse, None) if delta < 0 else (None, warehouse)
+            quantity = abs(delta)
+        mid = record_stock_move(req, material, kind, quantity, source, destination, reason)
+    req.publish({"type": "refresh"})
+    return {"id": mid}
+
+
+@route("GET", r"/api/commercial/tasks/(?P<tid>\w+)/materials")
+def task_commercial_materials(req):
+    con = req.con
+    with con:
+        con.execute("BEGIN")
+        need_commercial(con)
+        task = get_task(req, req.match["tid"])
+        admin = perms.is_admin(req.user)
+        rows = con.execute("""SELECT s.id,s.material_id,s.quantity,s.reason,s.created_at,s.cost,s.unit_cost,
+                m.name,m.unit,u.name AS actor FROM stock_moves s
+            JOIN materials m ON m.id=s.material_id JOIN users u ON u.id=s.actor_id
+            WHERE s.task_id=? AND (? OR s.actor_id=?) ORDER BY s.created_at DESC,s.rowid DESC""",
+                           (task["id"], admin, req.user["id"])).fetchall()
+        items = [{k: row[k] for k in row.keys() if admin or k not in ("cost", "unit_cost")} for row in rows]
+        result = {"usage": items}
+        if admin:
+            plan = commercial.lines_with_amounts(con.execute("SELECT " + commercial.LINE_COLUMNS +
+                " FROM task_cost_plan WHERE task_id=? ORDER BY position", (task["id"],)))
+            result.update(cost=sum(row["cost"] for row in rows), currency="TRY", plan=plan)
+        return result
+
+
+@route("POST", r"/api/commercial/tasks/(?P<tid>\w+)/materials")
+def use_commercial_material(req):
+    con, tid = req.con, req.match["tid"]
+    get_task(req, tid, for_write=True)
+    body = req.json()
+    with db.tx(con):
+        need_commercial(con)
+        task = get_task(req, tid, for_write=True)
+        mid = commercial_id(body, "material_id")
+        own = commercial.own_warehouse(con, req.user["id"])
+        if not own or not con.execute("""SELECT 1 FROM stock_moves WHERE material_id=? AND destination_id=?
+            LIMIT 1""", (mid, own["id"])).fetchone():
+            raise ApiError(404, "not_found", "Zimmette malzeme bulunamadı.")
+        quantity = bounded_integer(body.get("quantity"), "Miktar", commercial.MAX_QUANTITY, 1)
+        reason = text_field(body, "reason", max_len=300)
+        material = commercial_material(con, mid)
+        movement = record_stock_move(req, material, "use", quantity, own["id"], None, reason, task)
+        log(con, tid, req.user["id"], f"Malzeme kullandı: {material['name']}")
+        touch(con, tid)
+    req.publish({"type": "task", "id": tid})
+    return {"id": movement}
+
+
+# ---------- ticari modüller: teklif ----------
+
+def get_quote(req):
+    row = commercial.quote_row(req.con, req.match["qid"])
+    if not row:
+        raise ApiError(404, "not_found", "Teklif bulunamadı.")
+    return row
+
+
+def quote_summary(row, today):
+    return {**{k: row[k] for k in ("id", "project_id", "title", "customer", "valid_until", "updated_at",
+                                    "approved_at", "approved_by", "task_id", "converted_at")},
+            "status": commercial.quote_status(row, today)}
+
+
+def quote_detail(con, row):
+    today, now = date.today().isoformat(), db.now()
+    lines = commercial.quote_lines(con, row["id"])
+    links = con.execute("""SELECT id,created_at,expires_at,revoked_at FROM quote_links
+        WHERE quote_id=? ORDER BY created_at DESC,rowid DESC""", (row["id"],))
+    summary = quote_summary(row, today)
+    if summary["task_id"] and not con.execute("SELECT 1 FROM tasks WHERE id=? AND deleted_at IS NULL",
+                                               (summary["task_id"],)).fetchone():
+        summary["task_id"] = None
+    return dict(summary, lines=lines, totals=commercial.totals(lines), currency="TRY", editable=row["status"] == "draft",
+                links=[dict(r, active=not r["revoked_at"] and r["expires_at"] > now
+                            and row["valid_until"] >= today and row["status"] in ("sent", "approved"))
+                       for r in links])
+
+
+def validate_quote_lines(con, rows):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
+        raise ApiError(400, "bad_lines", "Teklife 1 ile 100 arasında kalem ekle.")
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ApiError(400, "bad_lines", "Teklif kalemlerini kontrol et.")
+        kind = commercial_choice(row.get("kind"), commercial.LINE_KINDS, "Kalem türü")
+        material = None
+        if kind == "material":
+            material = commercial_material(con, commercial_id(row, "material_id"))
+        label = text_field(row, "label", required=material is None, max_len=160)
+        unit = text_field(row, "unit", required=False, max_len=24)
+        quantity = bounded_integer(row.get("quantity"), "Miktar", commercial.MAX_QUANTITY, 1)
+        price = bounded_integer(row.get("unit_price", material["sale"] if material else None),
+                                "Birim fiyat", commercial.MAX_PRICE)
+        discount = bounded_integer(row.get("discount_rate", 0), "Satır indirimi", commercial.RATE_SCALE)
+        vat = row.get("vat_rate")
+        if type(vat) is not int or vat not in (0, 1, 10, 20):
+            raise ApiError(400, "bad_vat", "KDV oranı %0, %1, %10 veya %20 olabilir.")
+        yield (kind, label or material["name"], material["id"] if material else None,
+               unit or (material["unit"] if material else "adet"), quantity, price, discount, vat)
+
+
+@route("GET", "/api/commercial/quotes")
+def list_commercial_quotes(req):
+    need_manager(req)
+    today = date.today().isoformat()
+    with req.con:
+        req.con.execute("BEGIN")
+        need_commercial(req.con)
+        rows = req.con.execute("SELECT *,customer_name AS customer FROM quotes ORDER BY updated_at DESC,rowid DESC")
+        return {"quotes": [{k: v for k, v in quote_summary(row, today).items() if k != "task_id"} for row in rows]}
+
+
+@route("GET", r"/api/commercial/quotes/(?P<qid>\w+)")
+def show_commercial_quote(req):
+    need_manager(req)
+    with req.con:
+        req.con.execute("BEGIN")
+        need_commercial(req.con)
+        return quote_detail(req.con, get_quote(req))
+
+
+@route("POST", "/api/commercial/quotes")
+@route("PATCH", r"/api/commercial/quotes/(?P<qid>\w+)")
+def save_commercial_quote(req):
+    need_manager(req)
+    con, body = req.con, req.json()
+    existing = req.match.get("qid")
+    title = text_field(body, "title", max_len=160)
+    valid_until = valid_date(body.get("valid_until"))
+    if valid_until < date.today().isoformat():
+        raise ApiError(400, "bad_validity", "Geçerlilik tarihi bugün veya sonrası olmalı.")
+    with db.tx(con):
+        need_commercial(con)
+        before = get_quote(req) if existing else None
+        if before and before["status"] != "draft":
+            raise ApiError(409, "quote_locked", "Yalnızca taslak teklif düzenlenebilir.")
+        pid = commercial_id(body, "project_id")
+        customer = visible_project(req, pid)
+        customer_name = customer["client"] or customer["name"]
+        lines = list(validate_quote_lines(con, body.get("lines")))
+        qid, now = existing or db.new_id(), db.now()
+        if before:
+            con.execute("""UPDATE quotes SET project_id=?,title=?,customer_name=?,valid_until=?,updated_at=?
+                WHERE id=?""", (pid, title, customer_name, valid_until, now, qid))
+            con.execute("DELETE FROM quote_lines WHERE quote_id=?", (qid,))
+        else:
+            con.execute("""INSERT INTO quotes(id,project_id,title,customer_name,valid_until,status,created_at,updated_at)
+                VALUES (?,?,?,?,?,'draft',?,?)""", (qid, pid, title, customer_name, valid_until, now, now))
+        con.executemany("INSERT INTO quote_lines(quote_id,position," + commercial.LINE_COLUMNS +
+                        ") VALUES (?,?,?,?,?,?,?,?,?,?)", ((qid, pos, *line) for pos, line in enumerate(lines)))
+        result = quote_detail(con, commercial.quote_row(con, qid))
+        audit.record(con, req.user["id"], "quote_updated" if existing else "quote_created", qid, title,
+                     [("Kalem sayısı", None, len(lines)), ("Toplam (kuruş)", None, result["totals"]["total"])])
+    req.publish({"type": "refresh"})
+    return result
+
+
+def set_commercial_quote_status(con, quote, status, actor, approver=None):
+    now = db.now()
+    con.execute("UPDATE quotes SET status=?,updated_at=?,approved_at=?,approved_by=? WHERE id=?",
+                (status, now, now if status == "approved" else None, approver, quote["id"]))
+    labels = {"draft": "Taslak", "sent": "Gönderildi", "approved": "Onaylandı", "rejected": "Reddedildi"}
+    audit.record(con, actor, "quote_status", quote["id"], quote["title"],
+                 [("Durum", labels[quote["status"]], labels[status])])
+
+
+@route("POST", r"/api/commercial/quotes/(?P<qid>\w+)/status")
+def change_commercial_quote_status(req):
+    need_manager(req)
+    status = commercial_choice(req.json().get("status"), ("sent", "rejected"), "Teklif durumu")
+    with db.tx(req.con):
+        need_commercial(req.con)
+        quote = get_quote(req)
+        current = commercial.quote_status(quote, date.today().isoformat())
+        if (current, status) not in (("draft", "sent"), ("sent", "rejected")):
+            raise ApiError(409, "quote_status", "Teklif bu duruma geçirilemez.")
+        set_commercial_quote_status(req.con, quote, status, req.user["id"])
+    req.publish({"type": "refresh"})
+    return {"ok": True}
+
+
+@route("POST", r"/api/commercial/quotes/(?P<qid>\w+)/links")
+def create_commercial_quote_link(req):
+    need_manager(req)
+    days = req.json().get("days", 7)
+    if type(days) is not int or days not in (1, 7, 30):
+        raise ApiError(400, "bad_days", "Bağlantı için 1, 7 veya 30 gün seç.")
+    con, uid = req.con, req.user["id"]
+    with db.tx(con):
+        need_commercial(con)
+        quote = get_quote(req)
+        if commercial.quote_status(quote, date.today().isoformat()) not in ("draft", "sent", "approved"):
+            raise ApiError(409, "quote_status", "Bu teklif için bağlantı oluşturulamaz.")
+        address = share_address(req, signing_only=True)
+        lid, token = db.new_id(), random_secrets.token_urlsafe(24)
+        now = datetime.now(timezone.utc)
+        expiry = now + timedelta(days=days)
+        if quote["valid_until"] <= expiry.astimezone().date().isoformat():
+            end_day = date.fromisoformat(quote["valid_until"]) + timedelta(days=1)
+            expiry = min(expiry, datetime.combine(end_day, datetime.min.time()).astimezone(timezone.utc))
+        expires = expiry.isoformat(timespec="seconds")
+        if quote["status"] == "draft":
+            set_commercial_quote_status(con, quote, "sent", uid)
+        con.execute("""INSERT INTO quote_links(id,quote_id,token_hash,created_at,expires_at) VALUES (?,?,?,?,?)""",
+                    (lid, quote["id"], documents.digest(token), now.isoformat(timespec="seconds"), expires))
+        audit.record(con, uid, "quote_link_created", lid, quote["title"], [("Geçerlilik", None, expires)])
+    req.publish({"type": "refresh"})
+    return {"id": lid, "expires_at": expires, "url": f"{address}/teklif.html#{lid}.{token}"}
+
+
+@route("DELETE", r"/api/commercial/quotes/(?P<qid>\w+)/links/(?P<lid>\w+)")
+def revoke_commercial_quote_link(req):
+    need_manager(req)
+    con, lid = req.con, req.match["lid"]
+    with db.tx(con):
+        need_commercial(con)
+        quote = get_quote(req)
+        row = con.execute("SELECT revoked_at FROM quote_links WHERE id=? AND quote_id=?", (lid, quote["id"])).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Teklif bağlantısı bulunamadı.")
+        if row["revoked_at"] is None:
+            con.execute("UPDATE quote_links SET revoked_at=? WHERE id=?", (db.now(), lid))
+            audit.record(con, req.user["id"], "quote_link_revoked", lid, quote["title"])
+    req.publish({"type": "refresh"})
+    return {"ok": True}
+
+
+def public_quote(req, ticket):
+    need_commercial(req.con)
+    match = _TRACK_TICKET.fullmatch(ticket) if isinstance(ticket, str) else None
+    if match:
+        lid, token = match.groups()
+        link = req.con.execute("""SELECT quote_id,token_hash FROM quote_links WHERE id=?
+            AND revoked_at IS NULL AND expires_at>?""", (lid, db.now())).fetchone()
+        if link and hmac.compare_digest(link["token_hash"], documents.digest(token)):
+            quote = commercial.quote_row(req.con, link["quote_id"])
+            if quote["status"] in ("sent", "approved") and quote["valid_until"] >= date.today().isoformat():
+                return quote
+    raise _track_gone()
+
+
+@route("POST", "/api/teklif", auth_required=False)
+def view_public_quote(req):
+    _track_limit(req, channel="quote")
+    req.body(limit=4096)
+    ticket = req.json().get("ticket")
+    with req.con:
+        req.con.execute("BEGIN")
+        quote = public_quote(req, ticket)
+        return dict(commercial.quote_terms(req.con, quote), approved=quote["status"] == "approved")
+
+
+@route("POST", "/api/teklif/onay", auth_required=False)
+def approve_public_quote(req):
+    _track_limit(req, channel="quote")
+    req.body(limit=4096)
+    body = req.json()
+    with db.tx(req.con):
+        quote = public_quote(req, body.get("ticket"))
+        if quote["status"] == "sent":
+            if body.get("approve") is not True:
+                raise ApiError(400, "quote_consent", "“Onaylıyorum” kutusunu işaretle.")
+            name = text_field(body, "name", max_len=120)
+            set_commercial_quote_status(req.con, quote, "approved", None, name)
+    req.publish({"type": "refresh"})
+    return {"approved": True}
+
+
+@route("POST", r"/api/commercial/quotes/(?P<qid>\w+)/document")
+def print_commercial_quote(req):
+    need_manager(req)
+    with db.tx(req.con):
+        need_commercial(req.con)
+        quote = get_quote(req)
+        doc = documents.issue(req.con, {"kind": "quote", "quote": quote["id"]}, quote["title"],
+                              quote["customer"], actor=req.user["id"])
+        return {"terms": commercial.quote_terms(req.con, quote),
+                "document": documents.export(req.con, doc, req.tunnel.snapshot())}
+
+
+@route("POST", r"/api/commercial/quotes/(?P<qid>\w+)/convert")
+def convert_commercial_quote(req):
+    need_manager(req)
+    con, uid = req.con, req.user["id"]
+    with db.tx(con):
+        need_commercial(con)
+        quote = get_quote(req)
+        if quote["status"] != "approved":
+            raise ApiError(409, "quote_status", "Yalnızca onaylı teklif işe dönüştürülebilir.")
+        if quote["converted_at"]:
+            if not quote["task_id"]:
+                raise ApiError(409, "quote_converted", "Bu tekliften oluşturulan iş kalıcı olarak silindi.")
+            task = get_task(req, quote["task_id"])
+            return {"id": task["id"], "no": task["no"]}
+        task = insert_task(con, req.user, quote["project_id"], quote["title"])
+        tid, now = task["id"], db.now()
+        con.execute("UPDATE quotes SET task_id=?,converted_at=?,updated_at=? WHERE id=?", (tid, now, now, quote["id"]))
+        columns = commercial.LINE_COLUMNS
+        con.execute("INSERT INTO task_cost_plan(task_id,position," + columns + ") SELECT ?,position," +
+                    columns + " FROM quote_lines WHERE quote_id=?", (tid, quote["id"]))
+        con.execute("UPDATE receivables SET task_id=?,job_no=? WHERE quote_id=?", (tid, task["no"], quote["id"]))
+        log(con, tid, uid, "Onaylı tekliften oluşturdu")
+        audit.record(con, uid, "quote_converted", quote["id"], quote["title"], [("İş", None, wo(task["no"]))])
+    req.publish({"type": "task", "id": tid})
+    return task
+
+
+# ---------- ticari modüller: tahsilat ----------
+
+def get_receivable(req):
+    row = req.con.execute(commercial.RECEIVABLE_ROWS + " WHERE r.id=?", (req.match["rid"],)).fetchone()
+    if not row:
+        raise ApiError(404, "not_found", "Alacak bulunamadı.")
+    return row
+
+
+@route("GET", "/api/commercial/receivables")
+def list_commercial_receivables(req):
+    need_manager(req)
+    today = date.today().isoformat()
+    status = req.query.get("status")
+    if status:
+        commercial_choice(status, commercial.RECEIVABLE_STATUSES, "Alacak durumu")
+    lower = valid_date(req.query["due_from"]) if "due_from" in req.query else None
+    upper = valid_date(req.query["due_to"]) if "due_to" in req.query else None
+    if lower and upper and lower > upper:
+        raise ApiError(400, "bad_range", "Vade başlangıcı bitişten sonra olamaz.")
+    pid = req.query.get("customer")
+    with req.con:
+        req.con.execute("BEGIN")
+        need_commercial(req.con)
+        if pid:
+            visible_project(req, pid)
+        rows = req.con.execute(commercial.RECEIVABLE_ROWS + """
+            WHERE (? IS NULL OR r.project_id=?) AND (? IS NULL OR r.due>=?) AND (? IS NULL OR r.due<=?)
+            ORDER BY r.due,r.created_at DESC,r.id""", (pid, pid, lower, lower, upper, upper))
+        items = [commercial.receivable_data(row, today) for row in rows]
+        return {"receivables": [row for row in items if not status or row["status"] == status]}
+
+
+@route("GET", r"/api/commercial/receivables/(?P<rid>\w+)")
+def show_commercial_receivable(req):
+    need_manager(req)
+    with req.con:
+        req.con.execute("BEGIN")
+        need_commercial(req.con)
+        row = get_receivable(req)
+        rows = req.con.execute("""SELECT p.id,p.paid_on,p.amount,p.method,p.note,p.created_at,u.name AS actor
+            FROM payments p JOIN users u ON u.id=p.actor_id WHERE p.receivable_id=?
+            ORDER BY p.paid_on DESC,p.created_at DESC,p.rowid DESC""", (row["id"],))
+        return dict(commercial.receivable_data(row, date.today().isoformat()), payments=[dict(p) for p in rows])
+
+
+@route("POST", "/api/commercial/receivables")
+def create_commercial_receivable(req):
+    need_manager(req)
+    con, body = req.con, req.json()
+    source = commercial_choice(body.get("source"), ("task", "quote"), "Alacak kaynağı")
+    source_id = commercial_id(body, "source_id")
+    due = valid_date(body.get("due"))
+    label = text_field(body, "label", required=False, max_len=160)
+    with db.tx(con):
+        need_commercial(con)
+        task, quote = None, None
+        if source == "task":
+            task = get_task(req, source_id)
+            linked = con.execute("SELECT id FROM quotes WHERE task_id=?", (source_id,)).fetchone()
+            if linked:
+                quote = commercial.quote_row(con, linked["id"])
+        else:
+            quote = commercial.quote_row(con, source_id)
+            if not quote:
+                raise ApiError(404, "not_found", "Teklif bulunamadı.")
+            if quote["task_id"]:
+                task = con.execute("SELECT id,no,title,project_id FROM tasks WHERE id=?", (quote["task_id"],)).fetchone()
+        if quote:
+            if quote["status"] != "approved":
+                raise ApiError(409, "quote_status", "Alacak için onaylı teklif seç.")
+            amount = commercial.totals(commercial.quote_lines(con, quote["id"]))["total"]
+            if not amount:
+                raise ApiError(400, "bad_amount", "Teklif tutarı sıfır. Bu tekliften alacak oluşturulamaz.")
+        else:
+            amount = bounded_integer(body.get("amount"), "Alacak tutarı", commercial.MAX_TOTAL, 1)
+        tid, qid = task["id"] if task else None, quote["id"] if quote else None
+        if con.execute("SELECT 1 FROM receivables WHERE task_id=? OR quote_id=?", (tid, qid)).fetchone():
+            raise ApiError(409, "duplicate_receivable", "Bu iş veya teklif için alacak zaten kayıtlı.")
+        rid, origin = db.new_id(), quote if quote else task
+        label = label or origin["title"]
+        con.execute("""INSERT INTO receivables(id,project_id,task_id,job_no,quote_id,label,amount,due,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (rid, origin["project_id"], tid, task["no"] if task else None, qid, label, amount, due, db.now()))
+        audit.record(con, req.user["id"], "receivable_created", rid, label,
+                     [("Tutar (kuruş)", None, amount), ("Vade", None, due)])
+    req.publish({"type": "refresh"})
+    return {"id": rid}
+
+
+@route("POST", r"/api/commercial/receivables/(?P<rid>\w+)/payments")
+def create_commercial_payment(req):
+    need_manager(req)
+    con, body = req.con, req.json()
+    amount = bounded_integer(body.get("amount"), "Ödeme tutarı", commercial.MAX_TOTAL, 1)
+    method = commercial_choice(body.get("method"), commercial.PAYMENT_METHODS, "Ödeme yöntemi")
+    paid_on = valid_date(body.get("paid_on"))
+    note = text_field(body, "note", required=False, max_len=300)
+    with db.tx(con):
+        need_commercial(con)
+        row = get_receivable(req)
+        if amount > row["amount"] - row["paid"]:
+            raise ApiError(400, "overpayment", "Ödeme kalan alacak tutarını aşamaz.")
+        pid = db.new_id()
+        con.execute("""INSERT INTO payments(id,receivable_id,paid_on,amount,method,note,actor_id,created_at)
+            VALUES (?,?,?,?,?,?,?,?)""", (pid, row["id"], paid_on, amount, method, note, req.user["id"], db.now()))
+        methods = {"cash": "Nakit", "transfer": "Havale", "card": "Kart", "other": "Diğer"}
+        audit.record(con, req.user["id"], "payment_created", pid, row["label"],
+                     [("Tutar (kuruş)", None, amount), ("Yöntem", None, methods[method]), ("Tarih", None, paid_on)])
+    req.publish({"type": "refresh"})
+    return {"id": pid}

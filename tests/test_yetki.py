@@ -103,6 +103,29 @@ class YetkiTest(unittest.TestCase):
                              {p["pid"] for no in expected for p in jobs[no]["photos"]})
             self.assertEqual(client.call("GET", "/api/projects/yok/profile")[0], 404)
 
+    def test_commercial_endpoint_role_boundaries(self):
+        owner, manager, lead, field = (self.c(name) for name in ("yonetici", "yonetici2", "lider", "saha1"))
+        path = "/api/commercial"
+        self.assertEqual(manager.call("PATCH", "/api/settings", {"commercial_enabled": True})[0], 403)
+        self.assertEqual(owner.call("PATCH", "/api/settings", {"commercial_enabled": True})[0], 200)
+        try:
+            for actor in (lead, field):
+                for method, suffix in (("POST", "/materials"), ("PATCH", "/materials/unknown"),
+                                       ("POST", "/warehouses"), ("GET", "/moves"), ("GET", "/quotes"),
+                                       ("GET", "/quotes/unknown"), ("POST", "/quotes/unknown/status"),
+                                       ("POST", "/quotes/unknown/links"), ("DELETE", "/quotes/unknown/links/unknown"),
+                                       ("POST", "/quotes/unknown/document"), ("POST", "/quotes/unknown/convert"),
+                                       ("POST", "/receivables"), ("GET", "/receivables/unknown"),
+                                       ("POST", "/receivables/unknown/payments")):
+                    with self.subTest(method=method, endpoint=suffix):
+                        self.assertEqual(actor.call(method, path + suffix)[0], 403)
+            self.assertEqual(manager.call("GET", path + "/stock")[0], 200)
+            self.assertEqual(manager.call("GET", path + "/quotes/unknown")[0], 404)
+            self.assertEqual(manager.call("GET", path + "/receivables/unknown")[0], 404)
+            self.assertEqual(manager.call("GET", path + "/tasks/unknown/materials")[0], 404)
+        finally:
+            self.assertEqual(owner.call("PATCH", "/api/settings", {"commercial_enabled": False})[0], 200)
+
     def test_satisfaction_and_location_endpoint_role_boundaries(self):
         owner, manager, lead, field = (self.c(n) for n in ("yonetici", "yonetici2", "lider", "saha1"))
         guest = Client(self.base)

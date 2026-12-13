@@ -2,7 +2,9 @@
 
 Saha teknisyenleri için fotoğraf tabanlı iş takibi. Her iş bir fotoğrafla açılır ("önce") ve bir fotoğrafla kapanır ("sonra"). Yönetici iki fotoğrafı karşılaştırır, onaylar ya da gerekçe yazarak geri gönderir.
 
-**Durum: v1.9.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+**Durum: v2.0.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+
+2.0.0 ile sahip Yönetim → Sistem'den ticari modülleri açabilir. Stok ve personel zimmeti izlenebilir, müşterinin süreli bağlantıyla onayladığı teklif işe çevrilebilir ve alacaklarla ödemeler kaydedilebilir. Ödeme kayıtları elle girilir.
 
 1.9.0 ile işler gerekçeli olarak beklemeye alınabilir ve seçilen tarihten itibaren günlük hatırlatma gönderilebilir. Yöneticiler iş şablonlarını ve kapanışta zorunlu fotoğrafları tanımlar. Ana iş kartı alt görev ilerlemesini gösterir. Açık alt görevler kapanışı engeller.
 

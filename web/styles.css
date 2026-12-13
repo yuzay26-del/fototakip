@@ -917,3 +917,32 @@ a.btn.primary { color: var(--accent-ink); }
 .session-list .mi { gap: 8px; padding: 12px 0; }
 .session-list .mi small { margin-top: 4px; }
 .session-list .btn { white-space: normal; }
+
+/* Ticari modüller */
+.commercial, .commercial-form, .commercial-item, .commercial-row { min-width: 0; overflow-wrap: anywhere; }
+.commercial-form { padding: 14px 18px 20px; }
+.commercial-form[hidden], .commercial-form [hidden] { display: none !important; }
+.commercial-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; align-items: end; }
+.commercial-fields > *, .commercial-fields .field { min-width: 0; }
+.commercial-tabs, .commercial-actions { flex-wrap: wrap; }
+.commercial-tabs button { min-height: 44px; }
+.commercial-actions .search { flex: 1 1 210px; min-width: 0; }
+.commercial-actions .btn { white-space: normal; }
+.commercial-item { margin: 0; border: var(--bw) solid var(--line); padding: 10px 12px; border-radius: var(--r-lg); }
+.commercial-item p { margin: 0; }
+.commercial-item legend { padding-inline: 5px; font-weight: 650; }
+.commercial-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.commercial-row small { display: block; }
+.commercial-card { text-align: start; width: 100%; }
+.commercial-card > span { min-width: 0; }
+.commercial-card .pill { white-space: normal; text-align: center; }
+.commercial-list { margin: 0; padding-inline-start: 18px; }
+.trade-totals { grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr)); gap: 8px; }
+.trade-totals dt { color: var(--muted); }
+.trade-totals dd { margin: 0; font-weight: 650; }
+.trade-label { text-align: center; width: min(100%, 320px); overflow-wrap: anywhere; }
+.trade-label .qr-code svg { width: min(50mm, 100%); height: auto; margin-inline: auto; }
+@media print {
+  .trade-label { width: 65mm; break-inside: avoid; }
+  .trade-totals { break-inside: avoid; }
+}

@@ -5,7 +5,7 @@ import json
 import secrets
 from datetime import date
 
-from . import audit, db
+from . import audit, commercial, db
 
 KEYS_PER_DOCUMENT = 20
 
@@ -57,6 +57,9 @@ def project_source(con, pid):
 
 
 def source(con, scope):
+    if scope.get("kind") == "quote":
+        quote = commercial.quote_row(con, scope["quote"])
+        return commercial.quote_terms(con, quote) if quote else None
     return {"scope": scope, "project": project_source(con, scope.get("project")),
             "tasks": list(task_sources(con, scope["tasks"]))}
 
