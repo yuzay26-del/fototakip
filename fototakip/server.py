@@ -334,6 +334,17 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch()
 
 
+class SignatureHandler(Handler):
+    """İmza tünelinde yalnızca imza sayfası ve tek kullanımlık istekler."""
+    def _dispatch(self):
+        if (self.command, self.path) not in {
+            ("GET", "/imza.html"), ("GET", "/imza.js"), ("POST", "/api/imza")
+        }:
+            self.send_error(404)
+            return
+        Handler._dispatch(self)
+
+
 class FotoTakipServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -345,11 +356,24 @@ class FotoTakipServer(ThreadingHTTPServer):
         self.geo = geo.Geocoder(cfg.db_path, cfg.geocoder, publish=self.bus.publish, contact=cfg.geocoder_contact)
         super().__init__((cfg.host, cfg.port), Handler)
         self.tunnel = tunnel.Tunnel(self.server_address[1])
+        self.tunnel.signature_port = self.signature_port
+        self.sign_server = None
+
+    def signature_port(self):
+        if not self.sign_server:
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), SignatureHandler)
+            srv.cfg, srv.tunnel, srv.bus, srv.geo = self.cfg, self.tunnel, self.bus, self.geo
+            self.sign_server = srv
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return self.sign_server.server_port
 
     def shutdown(self):
         self.stopping.set()
         self.geo.stop()
         self.tunnel.stop()
+        if self.sign_server:
+            self.sign_server.shutdown()
+            self.sign_server.server_close()
         super().shutdown()
 
 

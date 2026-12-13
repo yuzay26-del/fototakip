@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>FotoTakip · Teslim imzası</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff5f8;color:#142833;font:16px/1.5 system-ui}
+main{width:min(100%,620px);margin:5vh auto;padding:24px;background:white;border-radius:20px}
+b{color:#096789}h1{font-size:23px;overflow-wrap:anywhere}input,button,canvas{border:1px solid #9db4be;border-radius:12px;width:100%;font:inherit;margin:6px 0 16px}
+input,button{padding:12px}canvas{touch-action:none;background:linear-gradient(transparent 79%,#dae5ec 79% 80%,transparent 80%)}
+footer{display:flex;gap:12px}button{color:inherit;background:white}button[type=submit]{background:#086789;color:white}
+button:disabled{opacity:.55}p{color:#425b68}
+</style>
+<main>
+<b>FotoTakip · Teslim imzası</b>
+<h1 id="title">İş kontrol ediliyor…</h1>
+<form hidden>
+<label>Adınız ve soyadınız<input required maxlength="80" autocomplete="name"></label>
+İmzanızı aşağıya çizin
+<canvas width="800" height="240" aria-label="İmzanız"></canvas>
+<label><input style="width:auto" type="checkbox" required> Bu iş için imzamın kaydedilmesini onaylıyorum.</label>
+<footer><button type="button">Temizle</button><button type="submit">İmzayı gönder</button></footer>
+</form>
+<p role="status"></p>
+</main>
+<script src="/imza.js"></script>
+</html>

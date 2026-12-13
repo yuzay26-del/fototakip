@@ -195,6 +195,7 @@ def build(R, raw):
     ids = {n['id'] for n in nodes}
     # arayüz → API (koddan)
     CTX = {'reload': 'ui.shell', 'uploadGroup': 'ui.camera', 'doLogin': 'ui.login', 'doSetup': 'ui.login', 'boot': 'ui.login', 'setPickPoint': 'ui.map',
+           'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
            'unlink': 'ui.sheet', 'comment': 'ui.sheet', 'ckAdd': 'ui.sheet', 'ckDel': 'ui.sheet', 'proof': 'ui.sheet', 'approve': 'ui.sheet',
            'reject': 'ui.sheet', 'sigSave': 'ui.sheet', 'delTask': 'ui.sheet', 'newTask': 'ui.board', 'pickSaveMove': 'ui.map', 'applySug': 'ui.map',
@@ -206,6 +207,7 @@ def build(R, raw):
     unmapped = []
     for c in raw['calls']:
         ui = CTX.get(c['ctx'])
+        if c['path'] == '/api/share/login': ui = 'ui.profile'
         if not ui and c['path'] != '/api/search': unmapped.append(f"app.js:{c['line']} {c['method']} {c['path']} (bağlam: {c['ctx']})")
         if c['path'] == '/api/search': ui = 'ui.board'
         if c['path'] == '/api/tasks/{x}' and c['ctx'] == 'step': ui = 'ui.sheet'  # patchTask

@@ -242,7 +242,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(t["status"], "progress")
         self.assertEqual(t["rejected_reason"], "Tavan hâlâ nemli")
         mert.call("PATCH", f"/api/tasks/{t['id']}", {"status": "review"})
-        status, _ = mgr.call("POST", f"/api/tasks/{t['id']}/review", {"decision": "approve"})
+        status, _ = mgr.call("POST", f"/api/tasks/{t['id']}/review", {"decision": "approve", "reason": "Kontroller tamamlandı"})
         self.assertEqual(status, 200)
         t = self.task_by_no(mgr.boot(), 141)
         self.assertEqual(t["status"], "done")

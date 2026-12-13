@@ -15,7 +15,7 @@ import time
 import zipfile
 from datetime import date, datetime, timedelta
 
-from . import __version__, ai_review, auth, db, geo, images, perms, secrets, tunnel
+from . import __version__, ai_review, auth, db, geo, images, perms, secrets, signing, tunnel
 
 STATUSES = ("open", "progress", "review", "done")
 STATUS_NAMES = {"open": "Açık", "progress": "Devam ediyor", "review": "Onay bekliyor", "done": "Tamamlandı"}
@@ -768,8 +768,9 @@ def insert_task(con, user, project_id: str, title: str, due: str | None = None, 
     tid = db.new_id()
     ts = db.now()
     con.execute("""INSERT INTO tasks(id, no, project_id, title, untitled, status, assignee_id, due, priority,
-                   created_by, created_at, updated_at, skill_id) VALUES (?,?,?,?,?, 'open', ?,?,?,?,?,?,?)""",
-                (tid, no, project_id, title, untitled, assignee_id, due or (date.today() + timedelta(days=3)).isoformat(),
+                   created_by, created_at, updated_at, skill_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (tid, no, project_id, title, untitled, "progress" if assignee_id else "open",
+                 assignee_id, due or (date.today() + timedelta(days=3)).isoformat(),
                  priority, user["id"], ts, ts, skill_or_none(con, skill_id)))
     return {"id": tid, "no": no}
 
@@ -790,6 +791,13 @@ def create_task(req):
         log(req.con, t["id"], req.user["id"], "İşi oluşturdu")
     req.publish({"type": "task", "id": t["id"]})
     return {"id": t["id"], "no_label": wo(t["no"])}
+
+
+def closing_reason(body):
+    reason = text_field(body, "reason", required=False)
+    if not reason:
+        raise ApiError(400, "missing_reason", "İşi kapatmak için açıklama yaz.")
+    return reason
 
 
 @route("PATCH", r"/api/tasks/(?P<tid>\w+)")
@@ -830,6 +838,8 @@ def update_task(req):
                 raise ApiError(403, "forbidden", "Bu kişiye iş atama yetkin yok.")
             if a != t["assignee_id"]:
                 con.execute("UPDATE tasks SET assignee_id = ? WHERE id = ?", (a, t["id"]))
+                if a and t["status"] == "open" and body.get("status", "open") == "open":
+                    body["status"] = "progress"
                 msgs.append(f"{user_name(con, a)} kişisine atadı" if a else "Atamayı kaldırdı")
         if "status" in body:
             s = body["status"]
@@ -843,7 +853,8 @@ def update_task(req):
                         raise ApiError(403, "forbidden", "Tamamlanmış işi yalnızca ekip lideri ya da yönetici yeniden açabilir.")
                 rejected = t["rejected_reason"] if s == "progress" else None
                 con.execute("UPDATE tasks SET status = ?, rejected_reason = ? WHERE id = ?", (s, rejected, t["id"]))
-                msgs.append(f"Durumu “{STATUS_NAMES[s]}” yaptı")
+                detail = f": {closing_reason(body)}" if s == "done" else ""
+                msgs.append(f"Durumu “{STATUS_NAMES[s]}” yaptı{detail}")
         for m in msgs:
             log(con, t["id"], user["id"], m)
         if msgs:
@@ -858,7 +869,9 @@ def claim_task(req):
         t = get_task(req, req.match["tid"])
         if t["assignee_id"]:
             raise ApiError(409, "already_assigned", f"Bu iş zaten {user_name(req.con, t['assignee_id'])} kişisine atanmış.")
-        req.con.execute("UPDATE tasks SET assignee_id = ? WHERE id = ?", (req.user["id"], t["id"]))
+        req.con.execute("""UPDATE tasks SET assignee_id = ?,
+                           status = CASE WHEN status = 'open' THEN 'progress' ELSE status END
+                           WHERE id = ?""", (req.user["id"], t["id"]))
         log(req.con, t["id"], req.user["id"], "İşi üstlendi")
         touch(req.con, t["id"])
     req.publish({"type": "task", "id": t["id"]})
@@ -876,8 +889,9 @@ def review_task(req):
         if t["status"] != "review":
             raise ApiError(409, "not_in_review", "Yalnızca “Onay bekliyor” durumundaki iş onaylanabilir.")
         if decision == "approve":
+            reason = closing_reason(body)
             req.con.execute("UPDATE tasks SET status = 'done', rejected_reason = NULL WHERE id = ?", (t["id"],))
-            log(req.con, t["id"], req.user["id"], "Onayladı")
+            log(req.con, t["id"], req.user["id"], f"Onayladı: {reason}")
         elif decision == "reject":
             reason = text_field(body, "reason", max_len=300)
             req.con.execute("UPDATE tasks SET status = 'progress', rejected_reason = ? WHERE id = ?", (reason, t["id"]))
@@ -1194,6 +1208,77 @@ def delete_check(req):
     return {"ok": True}
 
 
+def share_address(req, *, signing_only=False):
+    state = req.tunnel.snapshot()
+    if state["status"] != "running" or not state["url"].startswith("https://"):
+        raise ApiError(409, "offline", "Önce Yönetim › Bağlantılar bölümünden tüneli başlat.")
+    if state["mode"] == "signature" and not signing_only:
+        raise ApiError(409, "sign_only", "İmza tüneli girişe kapalı. Ekip için hızlı veya alan adlı tünel aç.")
+    return state["url"]
+
+
+@route("POST", "/api/share/login")
+def share_login(req):
+    uid = text_field(req.json(), "user_id", max_len=64)
+    u = req.con.execute("SELECT * FROM users WHERE id=? AND active=1", (uid,)).fetchone()
+    if not u or (u["id"] != req.user["id"] and not perms.can_manage_user(req.user, u)):
+        raise ApiError(404, "not_found", "Kullanıcı bulunamadı.")
+    local = req.h.server.lan_url() if getattr(req.h, "device", False) else ""
+    return {"url": (share_address(req) if req.tunnel.status == "running" and req.tunnel.mode != "signature" else local or share_address(req)), "username": u["username"], "name": u["name"]}
+
+
+@route("POST", r"/api/tasks/(?P<tid>\w+)/invite")
+def invite(req):
+    with db.tx(req.con):
+        t = get_task(req, req.match["tid"], for_write=True)
+        if req.json().get("cancel"):
+            req.tunnel.invites.pop(t["id"], None)
+            return {"ok": True}
+        if req.con.execute("SELECT 1 FROM signatures WHERE task_id=?", (t["id"],)).fetchone():
+            raise ApiError(409, "signed", "Bu iş zaten imzalandı.")
+        base = share_address(req, signing_only=True)
+        key = signing.issue(req.tunnel, t, req.user["id"])
+    return {"url": base + "/imza.html#" + t["id"] + "." + key}
+
+
+@route("POST", "/api/imza", auth_required=False)
+def remote_signature(req):
+    body = req.json()
+    tid, _, key = text_field(body, "ticket", max_len=150).partition(".")
+    invalid = ApiError(410, "expired", "İstek geçersiz veya süresi dolmuş. Yeni QR kod isteyin.")
+    with db.tx(req.con):
+        item = req.tunnel.invites.get(tid)
+        if (not item or time.monotonic() >= item.expires or item.started != req.tunnel.started_at
+                or req.tunnel.status != "running"
+                or not hmac.compare_digest(item.digest, hashlib.sha256(key.encode()).digest())):
+            raise invalid
+        t = req.con.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+        actor = req.con.execute("SELECT * FROM users WHERE id=? AND active=1", (item.user_id,)).fetchone()
+        if (not actor or not t or t["version"] != item.version or not perms.can_see_task(req.con, actor, t)
+                or not perms.can_write_task(req.con, actor, t)
+                or req.con.execute("SELECT 1 FROM signatures WHERE task_id=?", (tid,)).fetchone()):
+            raise invalid
+        if body.get("preview") is True:
+            return {"no": wo(t["no"]), "title": t["title"]}
+        signer = text_field(body, "signer", max_len=80)
+        try:
+            png = signing.render(body.get("strokes"))
+        except ValueError:
+            raise ApiError(400, "bad_signature", "Lütfen imzanızı yeniden çizin.")
+        folder = os.path.join(req.cfg.data_dir, "signatures")
+        os.makedirs(folder, exist_ok=True)
+        name = f"{tid}.png"
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(png)
+        req.con.execute("INSERT INTO signatures(task_id,path,signer,created_at) VALUES (?,?,?,?)",
+                        (tid, name, signer, db.now()))
+        log(req.con, tid, item.user_id, f"QR ile müşteri imzası alındı: {signer}")
+        touch(req.con, tid)
+        req.tunnel.invites.pop(tid, None)
+    req.publish({"type": "task", "id": tid})
+    return {"ok": True}
+
+
 @route("POST", r"/api/tasks/(?P<tid>\w+)/signature")
 def save_signature(req):
     signer = (req.query.get("signer") or "").strip()[:80]
@@ -1312,7 +1397,9 @@ def integrations_state(req) -> dict:
                    "token_hint": secrets.hint(token), **{f"run_{k}": v for k, v in req.tunnel.snapshot().items()}},
         "dns": tunnel.read_dns(),
         "demo_password_users": demo_password_users(con),
-        "local_port": req.cfg.port,
+        "local_port": req.tunnel.port,
+        "lan_url": req.h.server.lan_url() if getattr(req.h, "device", False) else None,
+        "device_backup": req.h.server.device_backup() if getattr(req.h, "device", False) else None,
     }
 
 
@@ -1347,8 +1434,8 @@ def update_integrations(req):
                 raise ApiError(400, "bad_model", "Model adı geçersiz.")
             db.set_setting(con, "ai_model", m)
         if "mode" in tn:
-            if tn["mode"] not in ("off", "quick", "named"):
-                raise ApiError(400, "bad_mode", "Tünel türü off, quick veya named olmalı.")
+            if tn["mode"] not in ("off", "quick", "signature", "named"):
+                raise ApiError(400, "bad_mode", "Tünel türü off, quick, signature veya named olmalı.")
             db.set_setting(con, "tunnel_mode", tn["mode"])
         if "hostname" in tn:
             h = (tn["hostname"] or "").strip().lower().removeprefix("https://").removeprefix("http://").strip("/")

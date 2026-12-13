@@ -36,6 +36,8 @@ def cloudflared_path() -> str | None:
 class Tunnel:
     def __init__(self, port: int):
         self.port = port
+        self.invites = {}
+        self.signature_port = None
         self.proc: subprocess.Popen | None = None
         self.mode = "off"
         self.status = "stopped"      # stopped | starting | running | error
@@ -65,9 +67,10 @@ class Tunnel:
                 self.status, self.error = "error", "cloudflared kurulu değil. Termux'ta: pkg install cloudflared"
                 return self.snapshot()
             env = dict(os.environ)
-            if mode == "quick":
+            if mode in ("quick", "signature"):
+                port = self.signature_port() if mode == "signature" else self.port
                 # "localhost" bazı telefonlarda önce IPv6 (::1) olarak çözülür; sunucu yalnızca IPv4 dinler.
-                cmd = [binary, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"]
+                cmd = [binary, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"]
             elif mode == "named":
                 if not token:
                     self.status, self.error = "error", "Adlandırılmış tünel için Cloudflare token'ı gerekli."
@@ -108,7 +111,7 @@ class Tunnel:
         if proc is not self.proc:
             return
         m = QUICK_RE.search(line)
-        if m and self.mode == "quick":
+        if m and self.mode in ("quick", "signature"):
             self.url = m.group(0)
         if READY_RE.search(line) and (self.url or self.mode == "named"):
             self.status = "running"

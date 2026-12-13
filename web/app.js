@@ -173,7 +173,7 @@ const initials = s => (String(s || '?').trim().split(/\s+/).filter(Boolean).map(
 const now0 = new Date();
 const S = {
   me: null, users: [], projects: [], allProjects: [], skills: [], tasks: [], photos: {}, settings: { auto_rule: true }, needsSetup: false, loaded: false,
-  view: 'board', boardMode: 'kanban', mcol: 'progress', project: 'all', q: '', searchIds: null,
+  view: 'board', boardMode: 'kanban', mcol: 'progress', quick: '', project: 'all', q: '', searchIds: null,
   open: null, active: null, annot: false, draftPin: null, galType: 'all', mapPick: null, repProj: null,
   cal: { y: now0.getFullYear(), m: now0.getMonth() }, theme: store.get('ft-style') || 'auto',
   cam: { target: 'new', project: null, type: 'before' }, pending: [], addType: 'progress',
@@ -371,19 +371,31 @@ function toast(html) {
 }
 
 /* ---------- giriş ---------- */
+function loginHeader(title) {
+  return `<header class="welcome">
+    <h1><span class="mark">${ic('camera')}</span>FotoTakip</h1>
+    <svg viewBox="0 0 400 112" aria-hidden="true" fill="currentColor">
+      <circle cx="305" cy="39" r="23" opacity=".32"/>
+      <path opacity=".2" d="M0 75 58 45 130 82 214 48 250 70 355 38 400 61V112H0Z"/>
+      <path opacity=".56" d="M0 80h34V57h36v23h16V35h42v58h28V71h72v19h43V58h37v25h34V67h58v45H0Z"/>
+      <path d="M0 97h54V81h42v16h46V60h22v-9h35v46h14V29h43v68h38V84h32v11h74v17H0Z"/>
+      <path stroke="var(--surface)" opacity=".8" stroke-width="5" stroke-dasharray="6 6" d="M221 40h29M221 52h29M221 64h29M221 76h29M170 62h23M170 74h23M170 86h23M94 45h28M94 57h28M94 69h28"/>
+    </svg>
+  </header><h2>${title}</h2>`;
+}
 function showSetup(msg = '') {
   S.me = null; S.loaded = false;
   $('#app').hidden = true; $('#sheet').hidden = true;
   const box = $('#login'); box.hidden = false;
   box.innerHTML = `<form id="setup-form" autocomplete="off">
-    <h1><span class="mark">${ic('camera')}</span>FotoTakip</h1>
-    <p class="hint"><b>İlk kurulum.</b> Kurulum kodu Termux ekranında yazıyor (ya da: <code>cat ~/fototakip-data/kurulum-kodu.txt</code>).</p>
+    ${loginHeader('İlk kurulum')}
+    <p class="hint">Kurulum kodu Termux ekranında yazıyor (ya da: <code>cat ~/fototakip-data/kurulum-kodu.txt</code>).</p>
     <label class="field"><span>Kurulum kodu</span><input id="su-code" class="input" autocapitalize="characters" placeholder="ABCD-1234" required></label>
     <label class="field"><span>Adın</span><input id="su-name" class="input" autocomplete="name" required maxlength="80"></label>
     <label class="field"><span>Kullanıcı adı</span><input id="su-user" class="input" autocomplete="username" autocapitalize="none" pattern="[a-z0-9._\\-]{3,32}" placeholder="küçük harf, rakam, nokta, tire" required></label>
     <label class="field"><span>Parola</span><input id="su-pass" class="input" type="password" autocomplete="new-password" minlength="8" required></label>
     <label class="field"><span>Parola (tekrar)</span><input id="su-pass2" class="input" type="password" autocomplete="new-password" minlength="8" required></label>
-    <p class="err" id="lg-err">${esc(msg)}</p>
+    <p class="err" id="lg-err" role="alert">${esc(msg)}</p>
     <button class="btn primary" type="submit">${ic('check', 's')}Hesabı oluştur</button>
   </form>`;
   $('#su-code').focus();
@@ -394,7 +406,7 @@ async function doSetup() {
   try {
     await api('POST', '/api/setup', { code: $('#su-code').value, name: $('#su-name').value.trim(), username: $('#su-user').value.trim().toLowerCase(), password: $('#su-pass').value });
     S.needsSetup = false;
-    Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', pending: [] });
+    Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', quick: '', pending: [] });
     $('#login').hidden = true; $('#app').hidden = false;
     await reload();
     startEvents();
@@ -410,18 +422,29 @@ function showLogin(msg = '') {
   $('#app').hidden = true; $('#sheet').hidden = true;
   const box = $('#login'); box.hidden = false;
   box.innerHTML = `<form id="login-form" autocomplete="on">
-    <h1><span class="mark">${ic('camera')}</span>FotoTakip</h1>
+    ${loginHeader('Hesabına giriş yap')}
     <label class="field"><span>Kullanıcı adı</span><input id="lg-user" class="input" name="username" autocomplete="username" autocapitalize="none" required></label>
-    <label class="field"><span>Parola</span><input id="lg-pass" class="input" type="password" name="password" autocomplete="current-password" required></label>
-    <p class="err" id="lg-err">${esc(msg)}</p>
+    <div class="field"><label for="lg-pass">Parola</label><div class="password-row"><input id="lg-pass" class="input" type="password" name="password" autocomplete="current-password" required>
+      <button type="button" aria-controls="lg-pass" id="toggle-pass">Göster</button></div></div>
+    <p class="err" id="lg-err" role="alert">${esc(msg)}</p>
     <button class="btn primary" type="submit">${ic('arrow', 's')}Giriş yap</button>
   </form>`;
-  $('#lg-user').focus();
+  $('#toggle-pass').onclick = e => {
+    const input = $('#lg-pass'), show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    e.currentTarget.textContent = show ? 'Gizle' : 'Göster';
+  };
+  const sharedUser = new URLSearchParams(location.hash.slice(1)).get('user');
+  if (sharedUser && /^[a-z0-9._-]{3,32}$/.test(sharedUser)) {
+    $('#lg-user').value = sharedUser;
+    history.replaceState(null, '', location.pathname);
+    $('#lg-pass').focus();
+  } else $('#lg-user').focus();
 }
 async function doLogin(username, password) {
   try {
     await api('POST', '/api/login', { username, password });
-    Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', pending: [] });
+    Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', quick: '', pending: [] });
     $('#login').hidden = true; $('#app').hidden = false;
     await reload();
     startEvents();
@@ -468,18 +491,27 @@ function renderDock() {
 
 /* ---------- işler ---------- */
 function viewBoard() {
-  const ts = visibleTasks();
+  const tasks = visibleTasks();
+  const mine = tasks.filter(t => canDispatch() || t.assignee_id === S.me.id);
+  const groups = {
+    today: mine.filter(t => t.status !== 'done' && t.due === todayStr()),
+    late: mine.filter(isLate),
+    review: mine.filter(t => t.status === 'review'),
+  };
+  const ts = groups[S.quick] || tasks;
+  const summary = hero(groups);
   const modes = [['kanban', 'board', 'Pano'], ['list', 'list', 'Liste'], ['calendar', 'calendar', 'Takvim']];
-  const head = `<div class="bar">
-    <div class="search">${ic('search', 's')}<label class="vh" for="q">İşlerde ara</label><input id="q" class="input" type="search" placeholder="Ara" value="${esc(S.q)}" data-input="search" autocomplete="off"></div>
-    <div class="seg" role="group" aria-label="Görünüm">${modes.map(([m, i, l]) => `<button data-act="mode" data-mode="${m}" aria-pressed="${S.boardMode === m}" aria-label="${l}" title="${l}">${ic(i, 's')}</button>`).join('')}</div>
+  const head = `<div class="bar board-tools">
+    <div class="search">${ic('search', 's')}<label class="vh" for="q">İşlerde ara</label><input id="q" class="input" type="search" placeholder="İşlerde ara" value="${esc(S.q)}" data-input="search" autocomplete="off"></div>
+    <div class="seg" role="group" aria-label="Görünüm">${modes.map(([m, i, l]) => `<button data-act="mode" data-mode="${m}" aria-pressed="${(S.quick ? 'list' : S.boardMode) === m}" aria-label="${l}" title="${l}">${ic(i, 's')}</button>`).join('')}</div>
     ${canDispatch() && S.projects.length ? `<button class="btn primary icon" data-act="newTask" aria-label="Yeni iş" title="Yeni iş">${ic('plus')}</button>` : ''}
   </div>`;
   if (!S.projects.length && canCust()) return head + empty('building', 'Henüz müşteri yok', `<button class="btn primary" data-act="admNew" data-kind="customer">${ic('plus', 's')}Müşteri ekle</button>`);
   if (!S.tasks.length) return head + empty('board', canDispatch() ? 'Henüz iş yok' : 'Sana atanmış iş yok',
     canDispatch() ? `<button class="btn primary" data-act="newTask">${ic('plus', 's')}İş aç</button>` : '');
-  if (S.boardMode === 'list') return hero() + head + viewList(ts);
-  if (S.boardMode === 'calendar') return hero() + head + viewCalendar(ts);
+  if (S.quick) return summary + head + `<button class="btn clear-quick" data-act="heroCol" data-col="">${ic('x', 's')}Hızlı filtreyi kaldır</button>` + viewList(ts);
+  if (S.boardMode === 'list') return summary + head + viewList(ts);
+  if (S.boardMode === 'calendar') return summary + head + viewCalendar(ts);
   const cols = STATUSES.map(s => {
     const items = ts.filter(t => t.status === s.id);
     return `<section class="col ${S.mcol === s.id ? 'active' : ''}" data-status="${s.id}" aria-label="${s.name}">
@@ -487,23 +519,21 @@ function viewBoard() {
       ${items.length ? items.map(card).join('') : `<div class="empty"><span class="st ${s.id}">${ST_ICON[s.id]}</span></div>`}
     </section>`;
   }).join('');
-  return hero() + head + `
+  return summary + head + `
     <div class="seg coltabs" role="group" aria-label="Durum">${STATUSES.map(s => `<button data-act="mcol" data-col="${s.id}" aria-pressed="${S.mcol === s.id}"><span class="st ${s.id}">${ST_ICON[s.id]}</span>${s.short}<b class="num">${ts.filter(t => t.status === s.id).length}</b></button>`).join('')}</div>
     <div class="board">${cols}</div>`;
 }
 /* Karşılama bandı: selam, meslek, bugünün üç sayısı. Sayılar kişinin gördüğü işlerden. */
-function hero() {
+function hero(groups) {
   const h = new Date().getHours();
   const hi = h < 6 ? 'İyi geceler' : h < 12 ? 'Günaydın' : h < 18 ? 'İyi günler' : 'İyi akşamlar';
-  const prof = professionBg(), mineOnly = S.tasks.filter(t => canDispatch() || t.assignee_id === S.me.id);
-  const today = mineOnly.filter(t => t.status !== 'done' && t.due === todayStr()).length;
-  const late = mineOnly.filter(isLate).length;
-  const rev = mineOnly.filter(t => t.status === 'review').length;
-  const k = (n, l, i, c, col) => `<button class="hk ${c}" data-act="heroCol" data-col="${col}" title="${l}"><span>${ic(i, 'xs')}<b class="num">${n}</b></span><small>${l}</small></button>`;
+  const prof = professionBg();
+  const { today: { length: today }, late: { length: late }, review: { length: rev } } = groups;
+  const k = (n, l, i, c, col) => `<button class="hk ${c}" data-act="heroCol" aria-pressed="${S.quick === col}" data-col="${col}" title="${l}"><span>${ic(i, 'xs')}<b class="num">${n}</b></span><small>${l}</small></button>`;
   return `<section class="hero" style="--bg-tint:${prof.color}">
     <span class="hero-art" aria-hidden="true">${ic(prof.lead || prof.pal.icons[0], 'l')}</span>
     <div class="hero-t"><small>${hi}</small><h2>${esc(S.me.name.split(' ')[0])}</h2><span class="hero-tag">${ic(prof.lead || prof.pal.icons[0], 'xs')}${esc(prof.label)}</span></div>
-    <div class="hero-k">${k(today, 'Bugün', 'calendar', today ? 'warn' : '', 'progress')}${k(late, 'Geciken', 'alert', late ? 'bad' : '', 'list')}${k(rev, 'Onayda', 'clock', '', 'review')}</div>
+    <div class="hero-k">${k(today, 'Bugün', 'calendar', today ? 'warn' : '', 'today')}${k(late, 'Geciken', 'alert', late ? 'bad' : '', 'late')}${k(rev, 'Onayda', 'clock', '', 'review')}</div>
   </section>`;
 }
 function canAdvance(t) {
@@ -869,6 +899,7 @@ function viewProfile() {
   <section class="panel menu">
     ${canDispatch() ? `<button class="mi" data-act="go" data-view="admin">${ic('shield')}<span><b>Yönetim</b></span>${ic('chevron', 's')}</button>` : ''}
     <button class="mi" data-act="go" data-view="report">${ic('report')}<span><b>Teslim raporu</b></span>${ic('chevron', 's')}</button>
+    <button class="mi" data-act="qr" data-kind="user" data-id="${S.me.id}">${ic('user')}<span><b>Giriş QR kodum</b><small>Adres ve kullanıcı adı</small></span>${ic('chevron','s')}</button>
     <button class="mi" data-act="modal" data-kind="pw">${ic('key')}<span><b>Parola</b></span>${ic('chevron', 's')}</button>
     <button class="mi" data-act="flush" ${S.queueCount ? '' : 'disabled'}>${ic('upload')}<span><b>Yükleme kuyruğu</b><small>${S.queueCount ? `${S.queueCount} bekliyor` : 'Boş'}</small></span>${S.queueCount ? ic('chevron', 's') : ''}</button>
     <div class="mi">${ic('cloudoff')}<span><b>Çevrimdışı dene</b></span><label class="switch"><input type="checkbox" id="sw-off" data-change="forceOffline" ${S.forceOffline ? 'checked' : ''} aria-label="Çevrimdışı test modu"><span></span></label></div>
@@ -913,7 +944,7 @@ function admCustomers() {
   const list = S.allProjects.filter(p => (S.admArch ? p.archived : !p.archived)
     && (!q || [p.client, p.name, p.address, p.phone, p.contact].some(v => (v || '').toLocaleLowerCase('tr').includes(q))));
   const archN = S.allProjects.filter(p => p.archived).length;
-  return `<div class="bar"><div class="search">${ic('search', 's')}<label class="vh" for="adm-q">Müşteri ara</label><input id="adm-q" class="input" type="search" placeholder="Ara" value="${esc(S.admQ)}" data-input="admQ" autocomplete="off"></div>
+  return `<div class="bar"><div class="search">${ic('search', 's')}<label class="vh" for="adm-q">Müşteri ara</label><input id="adm-q" class="input" type="search" placeholder="İşlerde ara" value="${esc(S.admQ)}" data-input="admQ" autocomplete="off"></div>
     ${archN ? `<button class="chip" data-act="admArch" aria-pressed="${!!S.admArch}">${ic('archive', 'xs')}Arşiv <b>${archN}</b></button>` : ''}
     ${canCust() ? `<button class="btn primary icon" data-act="admNew" data-kind="customer" aria-label="Müşteri ekle" title="Müşteri ekle">${ic('plus')}</button>` : ''}</div>
     ${list.length ? `<div class="grid-cards">${list.map(custCard).join('')}</div>` : empty('building', q ? 'Eşleşen müşteri yok' : 'Müşteri yok')}`;
@@ -937,6 +968,7 @@ function userCard(u) {
     <span style="min-width:0"><b>${esc(u.name)}</b><span class="sub">${roleBadge(u.role)}${u.active === false ? '<span class="pill bad">Pasif</span>' : ''}</span>
       ${(u.skills || []).length ? `<span class="skills">${u.skills.map(s => skillChip(s)).join('')}</span>` : ''}</span>
     <span class="kpis" style="flex-direction:column;align-items:flex-end;gap:2px"><span title="Açık iş">${ic('board', 'xs')}${mineOpen.length}</span>${late ? `<span class="late" title="Geciken iş">${ic('clock', 'xs')}${late}</span>` : ''}
+      ${edit && u.active !== false ? `<button class="btn" data-act="qr" data-kind="user" data-id="${u.id}" aria-label="Giriş QR kodu: ${esc(u.name)}">QR</button>` : ''}
       ${u.phone && !edit ? `<a class="ib" href="tel:${esc(u.phone.replace(/[^\d+]/g, ''))}" aria-label="Ara: ${esc(u.name)}">${ic('phone', 's')}</a>` : ''}</span>
   </div>`;
 }
@@ -1067,6 +1099,20 @@ async function loadIntegrations() {
   if (here() && S.integ.tunnel.run_status === 'starting') integTimer = setTimeout(loadIntegrations, 1500);
 }
 function renderIntegrations() { const box = $('#integ'); if (box) { const kept = keepInputs(); box.outerHTML = viewIntegrations(); restoreInputs(kept); } }
+function deviceBackup(d) {
+  if (!d) return '';
+  const button = (action, label) => `<button class="btn" data-act="deviceBackup" data-action="${action}">${label}</button>`;
+  return `<section class="stack"><h4>Yedekler</h4>
+    <a class="mi" href="/drive-backup">${ic('upload')}<span><b>Google Drive’a yedekle</b><small>Google Drive’da hesabı ve klasörü seç</small></span>${ic('chevron','s')}</a>
+    <h4>Telefonda günlük yedek</h4>
+    <span>${d.stamp ? 'Son yedek · ' + new Date(d.stamp * 1000).toLocaleString('tr-TR') : 'Henüz yedek yok'}</span>
+    <small>Uygulama çalışırken son günlük kopya saklanır. Uygulama silinirse bu kopya da silinir. Ayrı bir kopya için Yedek indir’i kullan.</small>
+    ${d.error ? `<strong>${esc(d.error)}</strong>` : ''}
+    ${d.pending ? 'Uygulama tamamen kapatılıp açıldığında yedek geri yüklenecek.' + button('cancel', 'Geri yüklemeyi iptal et') :
+      `<div class="bar">${button(d.enabled ? 'disable' : 'enable', d.enabled ? 'Günlük yedeği kapat' : 'Günlük yedeği aç')}
+      ${button('save', 'Şimdi yedekle')}${d.stamp ? button('restore', 'Geri yükle') : ''}</div>`}
+  </section>`;
+}
 function viewIntegrations() {
   const I = S.integ;
   if (!I) return '<section class="panel" id="integ"><div class="muted">Yükleniyor…</div></section>';
@@ -1076,15 +1122,24 @@ function viewIntegrations() {
   const radio = (v, l, d) => `<label class="opt"><input type="radio" name="tun-mode" value="${v}" data-change="tunMode" ${mode === v ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`;
   return `<section class="panel integ" id="integ">
     <div class="sec-h"><h4>${ic('plug', 's')}Bağlantılar</h4></div>
+    ${I.lan_url != null ? `<section class="stack"><h4>Yerel ağ</h4>
+      <small>Yalnızca güvenilir Wi-Fi ağında kullan. HTTP bağlantısı şifrelenmez. Uygulama yeniden açıldığında erişim kapanır.</small>
+      <div class="bar"><button class="btn" data-act="lan">${I.lan_url ? 'Ağ erişimini kapat' : 'Ağ erişimini aç'}</button>
+      ${I.lan_url ? '<button class="btn" data-act="qr" data-kind="lan">Wi-Fi QR kodu</button>' : ''}</div>
+      ${I.lan_url ? `<code>${esc(I.lan_url)}</code>` : ''}</section>` : ''}
+    ${deviceBackup(I.device_backup)}
     <div class="integ-grid">
     <div class="stack" style="gap:10px">
       <div class="sec-h" style="margin:0"><h4>${ic('nav', 's')}Dışarıdan erişim</h4><span class="pill ${stCls}">${stName2}</span></div>
-      ${T.run_url ? `<div class="url-box"><a href="${esc(T.run_url)}" target="_blank" rel="noopener" class="mono">${esc(T.run_url)}</a><button class="btn" data-act="copyUrl">Kopyala</button></div>` : ''}
+      ${T.run_status === 'running' && T.run_mode === 'signature' ? '<p>İş ayrıntısında Müşteri imzası bölümünden QR kod oluştur.</p>' : ''}
+      ${T.run_status === 'running' && T.run_url && T.run_mode !== 'signature' ? '<button class="btn" data-act="qr" data-kind="login">Bağlantı QR kodu</button>' : ''}
+      ${T.run_url && T.run_mode !== 'signature' ? `<div class="url-box"><a href="${esc(T.run_url)}" target="_blank" rel="noopener" class="mono">${esc(T.run_url)}</a><button class="btn" data-act="copyUrl">Kopyala</button></div>` : ''}
       ${T.run_error ? `<div class="note" style="border-color:var(--danger)"><b>Sorun:</b> ${esc(T.run_error)}</div>` : ''}
       ${demoUsers.length ? `<div class="note dikey" style="border-color:var(--danger)"><span><b>İnternete açmadan önce:</b> şu hesapların parolası hâlâ demo1234. Yeni parola ver:</span>
         ${demoUsers.map(u => `<form class="row" data-form="resetPw" data-uid="${u.id}" style="margin-top:6px"><span style="min-width:70px">@${esc(u.username)}</span><input id="rp-${u.id}" class="input" type="password" minlength="8" placeholder="En az 8 karakter" data-keep autocomplete="new-password" style="flex:1 1 140px" required><button class="btn" type="submit">Değiştir</button></form>`).join('')}</div>` : ''}
       <div class="opts">
-        ${radio('off', 'Kapalı', 'Yalnızca bu telefon ve aynı Wi-Fi.')}
+        ${radio('off', 'Kapalı', 'İnternet tüneli kapalı.')}
+        ${radio('signature', 'İmza tüneli', 'Yalnızca müşteri imzası. Ekip girişi ve pano kapalı kalır.')}
         ${radio('quick', 'Hızlı tünel', 'Ücretsiz, hesap gerekmez. Adres her başlatmada değişir.')}
         ${radio('named', 'Kendi alan adım', 'Ücretsiz Cloudflare hesabı + Cloudflare\'deki alan adın. Adres sabit.')}
       </div>
@@ -1099,7 +1154,7 @@ function viewIntegrations() {
       <div class="row"><button class="btn" data-act="tunSave">Kaydet</button>
         ${T.run_status === 'running' || T.run_status === 'starting' ? '<button class="btn bad" data-act="tunStop">Tüneli kapat</button>' : '<button class="btn primary" data-act="tunStart">Tüneli başlat</button>'}</div>
       ${tunnelBlockers(mode, demoUsers, T).length && T.run_status !== 'running' ? `<ul class="blockers" id="tun-blockers">${tunnelBlockers(mode, demoUsers, T).map(r => `<li>${r}</li>`).join('')}</ul>` : ''}
-      ${!T.run_cloudflared ? '<p class="muted" style="font-size:12.5px;margin:0">cloudflared kurulu değil. Termux\'ta: <code>pkg install cloudflared</code></p>' : ''}
+      ${!T.run_cloudflared ? '<p class="muted" style="font-size:12.5px;margin:0">Tünel bileşeni kullanılamıyor.</p>' : ''}
       ${T.run_log.length ? `<details class="howto"><summary>Son kayıtlar</summary><pre class="log-pre">${esc(T.run_log.join('\n'))}</pre></details>` : ''}
       <p class="muted" style="font-size:12.5px;margin:0">Bağlantı telefondan dışarıya açılır; modemde port açmak gerekmez, mobil veride de çalışır. Trafik Cloudflare üzerinden şifreli geçer.</p>
     </div>
@@ -1107,7 +1162,7 @@ function viewIntegrations() {
       <div class="sec-h" style="margin:0"><h4>${ic('wifi', 's')}DNS</h4><span class="muted num">${esc(I.dns.servers.join(', ') || 'sistem')}</span></div>
       ${I.dns.available ? `<p class="muted" style="font-size:12.5px;margin:0">Termux içindeki programların (cloudflared, adres bulma) kullandığı DNS. Tünel "lookup" hatası verirse birini seç.</p>
         <div class="chips">${Object.entries(I.dns.presets).map(([k, v]) => `<button class="chip" data-act="dnsSet" data-k="${k}" aria-pressed="${I.dns.preset === k}">${esc(v.name)}</button>`).join('')}</div>`
-        : '<p class="muted" style="font-size:12.5px;margin:0">DNS ayarı yalnızca Termux\'ta çalışırken değiştirilebilir.</p>'}
+        : '<p class="muted" style="font-size:12.5px;margin:0">Cihazın DNS ayarları kullanılıyor.</p>'}
       <div class="sec-h" style="margin:14px 0 0"><h4>${ic('sparkle', 's')}AI fotoğraf incelemesi</h4><span class="pill ${I.ai.enabled && I.ai.key_set ? 'ok' : ''}">${I.ai.enabled ? (I.ai.key_set ? 'Açık' : 'Anahtar yok') : 'Kapalı'}</span></div>
       <p class="muted" style="font-size:12.5px;margin:0">Fotoğraf için gözlem notu üretir, karar vermez. Fotoğraf konumsuz olarak OpenAI'ye gönderilir; kullanım OpenAI hesabından ücretlendirilir.</p>
       <div class="set-row"><div><b>Açık</b></div><label class="switch"><input type="checkbox" id="ai-on" ${I.ai.enabled ? 'checked' : ''} aria-label="AI inceleme"><span></span></label></div>
@@ -1125,7 +1180,7 @@ function tunnelBlockers(mode, demoUsers, T) {
   if (mode === 'off') r.push('Önce yukarıdan <b>Hızlı tünel</b> ya da <b>Kendi alan adım</b> seç.');
   if (mode === 'named' && !T.token_set && !$('#tn-token')?.value) r.push('Kendi alan adın için Cloudflare <b>tünel token\'ı</b> gerekli.');
   if (demoUsers.length) r.push(`Şu hesapların parolası hâlâ demo1234: <b>${demoUsers.map(u => '@' + esc(u.username)).join(', ')}</b>. Yukarıdan yeni parola ver.`);
-  if (!T.run_cloudflared) r.push('<b>cloudflared</b> bulunamadı. Termux\'ta <code>pkg install cloudflared</code> çalıştır, sonra FotoTakip\'i yeniden başlat.');
+  if (!T.run_cloudflared) r.push('<b>cloudflared</b> bulunamadı. Tünel bileşenini içeren sürümü yükle.');
   return r;
 }
 
@@ -1239,6 +1294,7 @@ function renderSheet() {
 
       <section class="panel sig"><div class="sec-h"><h4>${ic('sign', 's')}Müşteri imzası</h4>${t.signature ? `<span class="muted">${esc(t.signature.signer)}, ${fmtTime(t.signature.at)}</span>` : ''}</div>
         ${t.signature ? `<img src="/files/signature/${t.id}?v=${encodeURIComponent(t.signature.at)}" alt="Müşteri imzası">` : ''}
+        ${canEdit && !t.signature ? '<button class="btn" data-act="qr" data-kind="signature">QR ile imza iste</button>' : ''}
         ${canEdit ? `<canvas id="sig-pad" width="800" height="240" aria-label="İmza alanı"></canvas>
         <div class="bar"><label class="vh" for="sig-name">İmzalayan</label><input id="sig-name" class="input grow" style="flex:1 1 180px" placeholder="İmzalayanın adı" value="${esc(t.signature?.signer ?? '')}" data-keep>
           <button class="btn icon" data-act="sigClear" aria-label="Temizle" title="Temizle">${ic('x', 's')}</button><button class="btn primary" data-act="sigSave">${ic('check', 's')}Kaydet</button></div>` : ''}
@@ -1313,9 +1369,51 @@ function applyTheme() {
 }
 
 /* ---------- eylemler ---------- */
+// Bağımsız diyalog, canlı pano güncellemelerinde girilen değeri korur.
+function taskDialog(title, label, control, submit) {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'task-dialog';
+    dialog.setAttribute('aria-labelledby', 'task-question');
+    dialog.innerHTML = `<form class="stack">
+      <h2 id="task-question">${esc(title)}</h2>
+      <label class="field"><span>${esc(label)}</span>${control}</label>
+      <div class="bar"><button type="button" class="btn">Vazgeç</button>
+        <button type="submit" class="btn primary">${esc(submit)}</button></div>
+    </form>`;
+    document.body.append(dialog);
+    const field = dialog.querySelector('select, textarea');
+    dialog.querySelector('button').onclick = () => dialog.close();
+    field.oninput = () => field.setCustomValidity('');
+    dialog.onsubmit = e => {
+      e.preventDefault();
+      if (!field.value.trim()) {
+        field.setCustomValidity('Açıklama yaz.');
+        field.reportValidity();
+        return;
+      }
+      dialog.close(field.value.trim());
+    };
+    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue); };
+    dialog.showModal();
+  });
+}
+
+function askClosing(t) {
+  return taskDialog(t.no_label + ' · ' + t.title, 'Kapanış açıklaması (zorunlu)',
+    '<textarea class="input" required maxlength="500" autofocus placeholder="Ne yapıldı veya iş neden kapatılıyor?"></textarea>', 'İşi kapat');
+}
+
 async function moveTask(id, to) {
   const t = task(id); if (!t || t.status === to) return;
   if (!canDispatch() && to === 'done') { toast('<b>Tamamlandı</b> durumuna ekip lideri ya da yönetici taşır. İşi <b>Onay</b>’a taşı.'); return; }
+  if (to === 'done') {
+    const select = $('#t-status');
+    if (select && S.open === id) select.value = t.status;
+    const reason = await askClosing(t);
+    if (!reason) return;
+    return run(() => api('PATCH', `/api/tasks/${id}`, { status: to, reason, version: t.version }), 'İş kapatıldı');
+  }
   const prev = t.status; t.status = to; render();
   const ok = await run(() => api('PATCH', `/api/tasks/${id}`, { status: to, version: t.version }), `${esc(t.no_label)} → <b>${stName(to)}</b>`);
   if (ok === null && task(id)?.status === to) { task(id).status = prev; render(); }
@@ -1352,7 +1450,68 @@ async function submitPhotos(files, params, { openAfter = true } = {}) {
 }
 
 let swallowClick = false;
+async function shareQr(kind, uid) {
+  const id = S.open;
+  let url, title, caption;
+  try {
+    if (kind === 'signature') {
+      url = (await api('POST', `/api/tasks/${id}/invite`, {})).url;
+      title = 'Müşteriden imza iste';
+      caption = task(id).no_label + ' · Müşteri kendi telefonuyla okutsun. Kod 10 dakika boyunca tek kullanımlıktır.';
+    } else if (kind === 'user') {
+      const u = await api('POST', '/api/share/login', { user_id: uid });
+      url = u.url + '/#user=' + encodeURIComponent(u.username);
+      title = u.name + ' · @' + u.username;
+      caption = 'Kullanıcı adı doldurulur. Parola paylaşılmaz.';
+    } else {
+      url = kind === 'lan' ? S.integ.lan_url : S.integ.tunnel.run_url;
+      title = 'Ekip bağlantısı';
+      caption = 'Giriş ekranını açmak için okutun.';
+    }
+    if (url.startsWith('http:')) caption += ' Yerel ağ · Şifresiz HTTP';
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    const dialog = document.createElement('dialog');
+    dialog.className = 'task-dialog';
+    dialog.setAttribute('aria-label', title);
+    dialog.innerHTML = `<div class="stack"><h2>${esc(title)}</h2>
+      <div class="qr-code">${qr.createSvgTag(6, 24)}</div>
+      <p role="status">${esc(caption)}</p>
+      <div class="bar"><button class="btn" type="button">Kapat</button>
+      ${kind === 'signature' ? '<button class="btn bad" type="button">İsteği iptal et</button>' : ''}</div></div>`;
+    document.body.append(dialog);
+    dialog.querySelector('button').onclick = () => dialog.close();
+    if (kind === 'signature') {
+      dialog.querySelector('.bad').onclick = async () => {
+        try {
+          await api('POST', `/api/tasks/${id}/invite`, {cancel: true});
+          dialog.close();
+          toast('İstek iptal edildi');
+        } catch (e) { dialog.querySelector('p').textContent = e.message; }
+      };
+      const timer = setInterval(async () => {
+        if (task(id)?.signature) { dialog.close(); toast('Müşteri imzası alındı'); return; }
+        try {
+          await api('POST', '/api/imza', {ticket: url.split('#')[1], preview: true});
+        } catch (e) {
+          if (e.status === 410) {
+            clearInterval(timer);
+            dialog.querySelector('.qr-code').hidden = true;
+            dialog.querySelector('.bad').hidden = true;
+            await reload().catch(() => {});
+            dialog.querySelector('p').textContent = task(id)?.signature ? 'İmza alındı' : 'İstek sona erdi. Yeni QR kod oluştur.';
+          }
+        }
+      }, 4000);
+      dialog.onclose = () => { clearInterval(timer); dialog.remove(); };
+    } else dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+  } catch (e) { fail(e); }
+}
+
 const acts = {
+  qr: a => shareQr(a.dataset.kind, a.dataset.id),
   logout: async () => {
     try { await api('POST', '/api/logout'); } catch {}
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
@@ -1377,7 +1536,7 @@ const acts = {
   skillDelete: async a => { if (!confirm('Yetenek silinsin mi? Kişilerden ve işlerden de kalkar.')) return; const r = await run(() => api('DELETE', `/api/skills/${a.dataset.id}`), 'Yetenek silindi'); if (r) acts.modalClose(); },
   muRevoke: a => run(() => api('PATCH', `/api/users/${a.dataset.id}`, { revoke_sessions: true }), 'Oturumlar kapatıldı'),
   assignTo: a => { const t = task(S.open); if (t.assignee_id !== a.dataset.uid) patchTask({ assignee_id: a.dataset.uid }, `${esc(nameOf(a.dataset.uid))} atandı`); },
-  mode: a => { S.boardMode = a.dataset.mode; render(); },
+  mode: a => { S.quick = ''; S.boardMode = a.dataset.mode; render(); },
   mcol: a => { S.mcol = a.dataset.col; render(); },
   open: a => { S.open = a.dataset.id; S.active = a.dataset.photo ?? null; S.annot = false; S.draftPin = null; renderSheet(); },
   advance: a => step(a.dataset.id, 1),
@@ -1411,7 +1570,10 @@ const acts = {
   },
   ckDel: a => run(() => api('DELETE', `/api/checklist/${a.dataset.cid}`)),
   proof: a => run(() => api('PATCH', `/api/checklist/${a.dataset.cid}`, { proof_photo_id: S.active, done: true }), r => r?.automation?.moved ? 'Kanıt bağlandı · iş <b>Onay bekliyor</b>’a taşındı' : 'Kanıt bağlandı'),
-  approve: () => run(() => api('POST', `/api/tasks/${S.open}/review`, { decision: 'approve' }), 'İş onaylandı'),
+  approve: async () => {
+    const id = S.open, reason = await askClosing(task(id));
+    if (reason) await run(() => api('POST', `/api/tasks/${id}/review`, { decision: 'approve', reason }), 'İş onaylandı');
+  },
   reject: () => {
     const v = $('#rej').value.trim();
     if (!v) { toast('Geri gönderme nedeni yaz. Teknisyen neyi düzelteceğini bilmeli.'); $('#rej').focus(); return; }
@@ -1431,10 +1593,17 @@ const acts = {
   },
   delTask: () => { const t = task(S.open); if (confirm(`${t.no_label} kalıcı olarak silinsin mi?`)) { S.open = null; run(() => api('DELETE', `/api/tasks/${t.id}`), 'İş silindi'); } },
   newTask: async () => {
-    const pid = S.project !== 'all' ? S.project : S.projects[0]?.id;
-    if (!pid) { acts.admNew({ dataset: { kind: 'customer' } }); return; }
+    if (!S.projects.length) { acts.admNew({ dataset: { kind: 'customer' } }); return; }
+    const pid = await taskDialog('Yeni iş', 'Müşteri',
+      `<select class="select" required autofocus>
+        <option value="" hidden>Müşteri seç</option>
+        ${S.projects.map(p => `<option value="${esc(p.id)}"${S.project === p.id || S.projects.length === 1 ? ' selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}
+      </select>`, 'İş oluştur');
+    if (!pid) return;
     const r = await run(() => api('POST', '/api/tasks', { project_id: pid, title: '' }));
-    if (r) { S.open = r.id; S.active = null; renderSheet(); setTimeout(() => $('#t-title')?.focus(), 50); }
+    if (r) {
+      if (S.project !== 'all') S.project = pid;
+      S.open = r.id; S.active = null; render(); setTimeout(() => $('#t-title')?.focus(), 50); }
   },
   unpend: a => { const [p] = S.pending.splice(+a.dataset.i, 1); URL.revokeObjectURL(p.url); renderMain(); },
   camSubmit: async a => {
@@ -1460,6 +1629,23 @@ const acts = {
     } catch (e) { fail(e); }
     S.aiBusy = null; await reload().catch(() => {}); renderSheet();
   },
+  lan: async () => {
+    const enabled = !S.integ.lan_url;
+    if (enabled && !confirm('Bu ağ üzerinden parolalar ve iş bilgileri şifresiz iletilir. Güvenilir bir ağda erişim açılsın mı?')) return;
+    try {
+      S.integ.lan_url = (await api('POST', '/api/admin/device-lan', {enabled})).url;
+      renderIntegrations();
+    } catch (e) { fail(e); }
+  },
+  deviceBackup: async a => {
+    const action = a.dataset.action;
+    if (action === 'restore' && !confirm('Son yedekten sonraki değişiklikler görünmeyecek. Oturumlar kapanacak ve tünel anahtarları yeniden girilecek. Geri yükleme planlansın mı?')) return;
+    a.disabled = true;
+    try {
+      S.integ.device_backup = await api('POST', '/api/admin/device-backup', {action});
+      renderIntegrations();
+    } catch (e) { a.disabled = false; fail(e); }
+  },
   tunSave: () => {
     const body = { tunnel: { mode: S.integMode || S.integ.tunnel.mode, autostart: $('#tn-auto').checked } };
     if ($('#tn-host')) body.tunnel.hostname = $('#tn-host').value;
@@ -1475,7 +1661,8 @@ const acts = {
       const el = $('#tun-blockers'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
       return;
     }
-    await acts.tunSave(); try { S.integ = await api('POST', '/api/admin/tunnel/start'); toast('Tünel başlatılıyor…'); } catch (e) { fail(e); } loadIntegrations(); },
+    if (!await acts.tunSave()) return;
+    try { S.integ = await api('POST', '/api/admin/tunnel/start'); toast('Tünel başlatılıyor…'); } catch (e) { fail(e); } loadIntegrations(); },
   tunStop: async () => { try { S.integ = await api('POST', '/api/admin/tunnel/stop'); toast('Tünel kapatıldı'); } catch (e) { fail(e); } renderIntegrations(); },
   copyUrl: async () => { const u = S.integ?.tunnel.run_url; try { await navigator.clipboard.writeText(u); toast('Adres kopyalandı'); } catch { toast(esc(u)); } },
   dnsSet: a => saveInteg({ dns: a.dataset.k }, 'DNS ayarlandı. Tüneli yeniden başlat.'),
@@ -1518,14 +1705,15 @@ const acts = {
   cal: a => { const d = +a.dataset.d; if (d === 0) { const n = new Date(); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } else { const n = new Date(S.cal.y, S.cal.m + d, 1); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } render(); },
   theme: a => { S.theme = a.dataset.theme; store.set('ft-style', S.theme); applyTheme(); render(); api('PATCH', '/api/me', { theme: S.theme }).catch(() => {}); },
   print: () => window.print(),
-  heroCol: a => { const c = a.dataset.col; if (c === 'list') S.boardMode = 'list'; else { S.boardMode = 'kanban'; S.mcol = c; } render(); },
+  heroCol: a => { S.quick = S.quick === a.dataset.col ? '' : a.dataset.col; render(); },
   bgPick: a => { const bg = a.dataset.bg; if (bg === 'photo') return; S.me.bg = bg; bgKey = ''; render(); run(() => api('PATCH', '/api/me', { bg }), 'Arka plan değişti'); },
   bgDel: () => run(() => api('DELETE', '/api/me/background'), 'Fotoğraf kaldırıldı'),
 };
 async function saveInteg(body, msg) {
   try { S.integ = await api('PATCH', '/api/admin/integrations', body); S.integMode = null; toast(msg); if (body.ai) reload().catch(() => {}); }
-  catch (e) { fail(e); }
+  catch (e) { fail(e); return false; }
   renderIntegrations();
+  return true;
 }
 const changes = {
   tunMode: el => { S.integMode = el.value; renderIntegrations(); },
@@ -1624,6 +1812,7 @@ document.addEventListener('input', e => {
   }
 });
 document.addEventListener('keydown', e => {
+  if (e.target.closest?.('.task-dialog')) return;
   if (e.key === 'Escape' && S.modal) { acts.modalClose(); return; }
   if (e.key === 'Escape' && S.open) { acts.close(); return; }
   if (e.key !== 'Enter') return;
@@ -1678,3 +1867,24 @@ async function boot() {
 }
 boot();
 })();
+
+// Klavye WebView boyutunu veya yalnızca görünür alanı küçültebilir.
+function fitKeyboard() {
+  const view = window.visualViewport;
+  const height = view?.height || innerHeight;
+  const top = view?.offsetTop || 0;
+  document.documentElement.style.setProperty('--visible-height', height + 'px');
+  document.documentElement.style.setProperty('--visible-top', top + 'px');
+  requestAnimationFrame(() => {
+    const el = document.activeElement;
+    if (!el?.matches('input:not([type=file]), textarea, select, [contenteditable=true]')) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom > top + height - 18 || rect.top < top + 64) {
+      el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    }
+  });
+}
+window.visualViewport?.addEventListener('resize', fitKeyboard);
+window.addEventListener('resize', fitKeyboard);
+document.addEventListener('focusin', fitKeyboard);
+fitKeyboard();

@@ -98,6 +98,26 @@ class YetkiTest(unittest.TestCase):
         saha2 = next((u for u in lb["users"] if u["name"] == "Saha İki"), None)
         self.assertTrue(saha2 is None or "phone" not in saha2)
 
+    def test_assignment_and_closing(self):
+        mgr = self.c("yonetici")
+        project = mgr.boot()["projects"][-1]["id"]
+        for mode in ("claim", "assign", "create"):
+            body = {"project_id": project, "title": "Atama testi"}
+            assignment = {"assignee_id": self.uid("saha1")}
+            if mode == "create":
+                body.update(assignment)
+            status, r = mgr.call("POST", "/api/tasks", body)
+            self.assertEqual(status, 200)
+            path = "/api/tasks/" + r["id"]
+            if mode == "claim":
+                self.assertEqual(mgr.call("POST", path + "/claim", {})[0], 200)
+            elif mode == "assign":
+                self.assertEqual(mgr.call("PATCH", path, assignment)[0], 200)
+            task = next(t for t in mgr.boot()["tasks"] if t["id"] == r["id"])
+            self.assertEqual((task["project_id"], task["status"]), (project, "progress"))
+            self.assertEqual(mgr.call("PATCH", path, {"status": "done", "reason": "   "})[0], 400)
+            self.assertEqual(mgr.call("PATCH", path, {"status": "done", "reason": "Teslim edildi"})[0], 200)
+
     def test_lead_assigns_and_reviews_only_team(self):
         lead = self.c("lider")
         mgr = self.c("yonetici")
@@ -108,10 +128,11 @@ class YetkiTest(unittest.TestCase):
         st, body = lead.call("PATCH", f"/api/tasks/{r['id']}", {"assignee_id": self.uid("saha2")})
         self.assertEqual(st, 403)
         self.assertEqual(lead.call("PATCH", f"/api/tasks/{r['id']}", {"status": "review"})[0], 200)
-        self.assertEqual(lead.call("POST", f"/api/tasks/{r['id']}/review", {"decision": "approve"})[0], 200)
+        self.assertEqual(lead.call("POST", f"/api/tasks/{r['id']}/review", {"decision": "approve"})[0], 400)
+        self.assertEqual(lead.call("POST", f"/api/tasks/{r['id']}/review", {"decision": "approve", "reason": "Kontroller tamamlandı"})[0], 200)
         # ekip dışına atanmış iş görünmez
         other = next(t for t in mgr.boot()["tasks"] if t["assignee_id"] == self.uid("saha2"))
-        self.assertEqual(lead.call("POST", f"/api/tasks/{other['id']}/review", {"decision": "approve"})[0], 404)
+        self.assertEqual(lead.call("POST", f"/api/tasks/{other['id']}/review", {"decision": "approve", "reason": "Kontroller tamamlandı"})[0], 404)
         # müşteri ekler ama silemez, kişi ekleyemez
         st, np = lead.call("POST", "/api/projects", {"name": "Lider müşterisi", "phone": "0212 555 01 01"})
         self.assertEqual(st, 200)

@@ -176,6 +176,49 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(cl.call("PATCH", "/api/admin/integrations", {"dns": "bilinmeyen"})[0], 400)
 
     # ---- tünel ----
+    def test_share_and_signature(self):
+        cl = self.mgr()
+        user = cl.boot()["me"]
+        tun = self.server.tunnel
+        self.assertEqual(cl.call("POST", "/api/share/login", {"user_id": user["id"]})[0], 409)
+        tun.start("quick")
+        self._wait(cl, "running")
+        try:
+            status, share = cl.call("POST", "/api/share/login", {"user_id": user["id"]})
+            self.assertEqual(status, 200)
+            self.assertEqual(set(share), {"url", "username", "name"})
+            tun.start("signature")
+            self._wait(cl, "running")
+            self.assertEqual(cl.call("POST", "/api/share/login", {"user_id": user["id"]})[0], 409)
+            guest = Client(f"http://127.0.0.1:{self.server.sign_server.server_port}")
+            for path in ("/", "/api/bootstrap", "/api/backup", "/app.js"):
+                self.assertEqual(guest.call("GET", path)[0], 404)
+            self.assertEqual(guest.call("GET", "/imza.html")[0], 200)
+            pid = cl.boot()["projects"][0]["id"]
+            tid = cl.call("POST", "/api/tasks", {"project_id": pid, "title": "Kontrol"})[1]["id"]
+            path = f"/api/tasks/{tid}/invite"
+            self.assertEqual(Client(self.base).call("POST", path, {})[0], 401)
+            def issue():
+                return cl.call("POST", path, {})[1]["url"].split("#")[1]
+            def preview(ticket):
+                return guest.call("POST", "/api/imza", {"ticket": ticket, "preview": True})
+            first = issue()
+            self.assertEqual(set(preview(first)[1]), {"no", "title"})
+            cl.call("POST", path, {"cancel": True})
+            self.assertEqual(preview(first)[0], 410)
+            stale = issue()
+            cl.call("PATCH", f"/api/tasks/{tid}", {"title": "Son kontrol"})
+            self.assertEqual(preview(stale)[0], 410)
+            body = {"ticket": issue(), "signer": "Deneme", "strokes": []}
+            self.assertEqual(guest.call("POST", "/api/imza", body)[0], 400)
+            body["strokes"] = [[[5, 6], [70, 165], [110, 30]]]
+            self.assertEqual(guest.call("POST", "/api/imza", body)[0], 200)
+            self.assertEqual(guest.call("POST", "/api/imza", body)[0], 410)
+            self.assertEqual(cl.call("POST", path, {})[0], 409)
+            self.assertEqual(images.sniff(cl.call("GET", "/files/signature/" + tid)[1]), "png")
+        finally:
+            tun.stop()
+
     def test_z_tunnel(self):  # en son: demo parolalarını değiştirir
         cl = self.mgr()
         cl.call("PATCH", "/api/admin/integrations", {"tunnel": {"mode": "quick"}})
