@@ -18,11 +18,13 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 
 const STATUSES = [
   { id: 'open', name: 'Açık', short: 'Açık' }, { id: 'progress', name: 'Devam ediyor', short: 'Devam' },
+  { id: 'hold', name: 'Beklemede', short: 'Bekle' },
   { id: 'review', name: 'Onay bekliyor', short: 'Onay' }, { id: 'done', name: 'Tamamlandı', short: 'Bitti' }
 ];
 const ST_ICON = {
   open: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
   progress: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 1.5A4.5 4.5 0 0 1 6 10.5Z" fill="currentColor"/></svg>',
+  hold: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.6 4v4m2.8-4v4" stroke="currentColor" stroke-width="1.2"/></svg>',
   review: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="6" r="1.6" fill="currentColor"/></svg>',
   done: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/><path d="M3.6 6.2l1.6 1.6 3.2-3.4" stroke="var(--surface)" stroke-width="1.5" fill="none"/></svg>'
 };
@@ -173,7 +175,8 @@ const initials = s => (String(s || '?').trim().split(/\s+/).filter(Boolean).map(
 /* ---------- durum ---------- */
 const now0 = new Date();
 const S = {
-  me: null, users: [], projects: [], allProjects: [], locations: [], skills: [], tasks: [], photos: {}, settings: { auto_rule: true }, needsSetup: false, loaded: false,
+  me: null, users: [], projects: [], allProjects: [], locations: [], skills: [], tasks: [], photos: {},
+  holdReasons: {}, templates: [], settings: { auto_rule: true }, needsSetup: false, loaded: false,
   view: 'board', boardMode: 'kanban', mcol: 'progress', quick: '', project: 'all', q: '', searchIds: null,
   open: null, active: null, annot: false, draftPin: null, galType: 'all', mapPick: null, repProj: null,
   cal: { y: now0.getFullYear(), m: now0.getMonth() }, theme: store.get('ft-style') || 'auto',
@@ -188,6 +191,8 @@ const nameOf = id => id === 'sys' ? 'Sistem' : user(id)?.name ?? '—';
 const proj = id => S.allProjects.find(p => p.id === id);
 const locationsOf = pid => S.locations.filter(l => l.project_id === pid);
 const task = id => S.tasks.find(t => t.id === id);
+const subtasks = id => S.childTasks?.get(id) || [];
+const holdLabel = t => [S.holdReasons[t.hold_reason] || t.hold_reason, t.hold_note].filter(Boolean).join(' · ');
 const skill = id => S.skills.find(s => s.id === id);
 const thumb = pid => `/files/${pid}?s=t`;
 const full = pid => `/files/${pid}`;
@@ -294,7 +299,14 @@ async function reload() {
   if (epoch !== authEpoch) return;
   if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; S.reportFilters = null; S.reportSchedule = null; S.trash = null; S.audit = null; S.lowRatings = null; S.lowRatingsError = ''; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
-    tasks: d.tasks, photos: d.photos, locations: d.locations || [], settings: d.settings, loaded: true });
+    tasks: d.tasks, photos: d.photos, locations: d.locations || [], settings: d.settings, loaded: true,
+    holdReasons: d.hold_reasons || {}, templates: d.task_templates || [] });
+  S.childTasks = new Map();
+  for (const t of d.tasks) {
+    if (!t.parent_id) continue;
+    if (!S.childTasks.has(t.parent_id)) S.childTasks.set(t.parent_id, []);
+    S.childTasks.get(t.parent_id).push(t);
+  }
   syncMail();
   if (d.me.theme && d.me.theme !== S.theme) { S.theme = d.me.theme; store.set('ft-style', S.theme); applyTheme(); }
   if (!S.cam.project || !proj(S.cam.project)) S.cam.project = S.projects[0]?.id ?? null;
@@ -692,6 +704,7 @@ function filtersPanel(ts) {
     <form class="stack" data-form="filters">
       <div class="facts">
       ${select('status','Durum',STATUSES.map(s=>[s.id,s.name]))}
+      ${select('hold','Bekleme nedeni',Object.entries(S.holdReasons))}
       ${select('person','Personel',S.users.map(u=>[u.id,u.name]))}
       ${select('skill','Yetenek',S.skills.map(k=>[k.id,k.name]))}
       ${select('priority','Öncelik',[['high','Acil'],['normal','Normal']])}
@@ -730,30 +743,38 @@ function bulkValue(key) {
 }
 
 function planPanel(t) {
-  const children = S.tasks.filter(x=>x.parent_id===t.id);
-  const related = t.parent_id ? [task(t.parent_id),...children] : children;
+  const children = subtasks(t.id);
+  const parent = task(t.parent_id);
   const previous = S.tasks.filter(x=>x.id!==t.id && x.project_id===t.project_id && x.warranty>=todayStr() && x.status==='done');
   const links = items => items.filter(Boolean).map(x=>`<button class="btn" data-act="open" data-id="${x.id}">${esc(x.no_label)} · ${stName(x.status)}</button>`).join('');
   return `${previous.length?`<div class="note bar">Garantisi süren işler ${links(previous)}</div>`:''}
-    ${related.length?`<div class="bar">Bağlı işler ${links(related)}</div>`:''}
-    ${canDispatch() ? `<details class="delivery-fields"><summary>Bakım, garanti ve alt görevler</summary>
-      <div class="bar"><button class="btn" data-act="cloneTask">Şablon olarak kullan</button>
-      ${t.status!=='done'?'<button class="btn" data-act="childTask">Alt görev ekle</button>':''}</div>
+    ${parent?`<div class="bar">Ana iş ${links([parent])}</div>`:''}
+    ${children.length || (canDispatch() && t.status !== 'done') ? `<div class="stack">
+      <div class="bar"><b class="grow">Alt görevler ${children.length ? '· '+children.filter(c=>c.status==='done').length+'/'+children.length : ''}</b>
+        ${canDispatch() && t.status !== 'done' ? '<button class="btn" data-act="childTask">Alt görev ekle</button>' : ''}</div>
+      ${children.map(c=>`<button class="ucard" data-act="open" data-id="${c.id}">${ic('board','s')}
+        <span><b>${esc(c.no_label)} · ${esc(c.title)}</b><span class="sub">${esc(c.assignee_id ? nameOf(c.assignee_id) : 'Atanmamış')}</span></span>${stPill(c.status)}</button>`).join('')}</div>` : ''}
+    ${canDispatch() ? `<details class="delivery-fields"><summary>Bakım ve garanti</summary>
+      <button class="btn" data-act="cloneTask">İşi kopyala</button>
       <form class="stack" data-form="planning">
         <label class="field">Garanti sonu<input class="input" name="warranty" type="date" value="${esc(t.warranty)}"></label>
         <label class="field">Bakım sıklığı<select class="select" name="days">${[0,1,7,30,90,365].map(d=>`<option value="${d}" ${d===t.repeat_days?'selected':''}>${d?d+' günde bir':'Kapalı'}</option>`).join('')}</select></label>
         <label class="field">Sonraki bakım<input class="input" name="repeat" type="date" value="${esc(t.repeat_on)}"></label>
-        ${right('review')?`<label><input type="checkbox" name="strict" ${t.strict_close?'checked':''}> Kapatırken önce ve sonra fotoğrafları, kontroller, alt görevler ve imza zorunlu</label>`:''}
+        ${right('review')?`<label><input type="checkbox" name="strict" ${t.strict_close?'checked':''}> Kapatırken önce ve sonra fotoğrafları, kontroller ve imza zorunlu</label>`:''}
         <button class="btn primary">Planı kaydet</button>
       </form></details>` : ''}`;
 }
 
 async function duplicateJob(subtask) {
   const t = task(S.open);
-  const title = await taskDialog(subtask?'Alt görev':'Aynı müşteriye yeni iş','Başlık',
-    `<textarea required maxlength="160" class="input">${subtask?'':esc(t.title)}</textarea>`, 'Oluştur');
-  if (!title) return;
-  const r = await run(()=>api('POST','/api/tasks',{source:t.id,subtask,title,project_id:t.project_id,location_id:t.location_id}));
+  const fields = fld('copy-title', 'Başlık', 'pen', 'name="title" required maxlength="160" autofocus', subtask ? '' : t.title)
+    + (subtask ? assigneeField() : '');
+  const data = await taskDialog(subtask ? 'Alt görev' : 'Aynı müşteriye yeni iş', fields, 'Oluştur', form => {
+    const title = requiredText(form.elements.title);
+    if (title) return {title, assignee_id: form.elements.assignee_id?.value || null};
+  });
+  if (!data) return;
+  const r = await run(()=>api('POST','/api/tasks',{...data,source:t.id,subtask,project_id:t.project_id,location_id:t.location_id}));
   if (r) acts.open({dataset:{id:r.id}});
 }
 function viewBoard() {
@@ -761,6 +782,7 @@ function viewBoard() {
   const tasks = visibleTasks().filter(t=> !!t.archived===!!f.archive &&
     (!f.person || f.person===t.assignee_id) && (!f.skill || f.skill===t.skill_id) &&
     (!f.status || f.status===t.status) && (!f.priority || f.priority===t.priority) &&
+    (!f.hold || (t.status==='hold' && f.hold===t.hold_reason)) &&
     (!f.photo || (f.photo==='yes')===!!t.photos.length) && (!f.from || t.due>=f.from) && (!f.until || t.due<=f.until));
   const mine = tasks.filter(t => canDispatch() || t.assignee_id === S.me.id);
   const groups = {
@@ -769,7 +791,7 @@ function viewBoard() {
     review: mine.filter(t => t.status === 'review'),
   };
   const active = mine.filter(t => t.status !== 'done');
-  groups.paused = active.filter(t => t.hold_reason);
+  groups.paused = active.filter(t => t.status === 'hold');
   groups.urgent = active.filter(t => t.priority === 'high');
   groups.pool = active.filter(isPool);
   groups.returned = active.filter(t => t.rejected_reason);
@@ -825,6 +847,7 @@ function canAdvance(t) {
 function card(t) {
   const pid = coverPid(t), anns = annCount(t), p = proj(t.project_id), pool = isPool(t);
   const done = t.checklist.filter(c => c.done).length;
+  const children = subtasks(t.id), completed = children.filter(c => c.status === 'done').length;
   return `<article class="card ${t.status}" draggable="${canAdvance(t)}" data-act="open" data-id="${t.id}" tabindex="0" aria-label="${esc(t.no_label)} ${esc(t.title)}, ${stName(t.status)}">
     <div class="cover">${pid ? `<img src="${thumb(pid)}" alt="" loading="lazy">` : ic('image', 'l')}
       <div class="ov tl">${t.rejected_reason ? `<span class="glass danger">${ic('swap', 'xs')}Geri</span>` : ''}${t.priority === 'high' ? `<span class="glass hot">${ic('alert', 'xs')}Acil</span>` : ''}${pool ? `<span class="glass">${ic('users', 'xs')}Havuz</span>` : ''}</div>
@@ -832,8 +855,11 @@ function card(t) {
     </div>
     ${pool && canDispatch() ? `<button class="claim" data-act="claim" data-id="${t.id}" aria-label="Üstlen" title="Üstlen">${ic('plus', 's')}</button>` : canAdvance(t) ? `<button class="adv" data-act="advance" data-id="${t.id}" aria-label="Sonraki duruma taşı" title="Sonraki duruma taşı">${ic('arrow', 's')}</button>` : ''}
     <div class="card-body">
-      ${t.hold_reason ? '<b class="muted">Beklemede</b>' : ''}
-      ${t.checklist.length ? `<progress class="job-progress" max="${t.checklist.length}" value="${done}" aria-label="Kontrol listesi"></progress>` : ''}
+      ${t.status === 'hold' ? `<div class="job-hold">${ST_ICON.hold}<span>${esc(holdLabel(t))}</span></div>` : ''}
+      ${children.length ? `<div class="job-subtasks">
+        <span>Alt görevler · ${completed}/${children.length}</span>
+        <progress class="job-progress" max="${children.length}" value="${completed}" aria-label="Alt görevler"></progress></div>`
+        : t.checklist.length ? `<progress class="job-progress" max="${t.checklist.length}" value="${done}" aria-label="Kontrol listesi"></progress>` : ''}
       <div class="card-heading"><h3 class="${t.untitled ? 'untitled' : ''}">${esc(t.title)}</h3>
         <button class="ib" data-act="taskMenu" data-id="${t.id}" aria-label="İş işlemleri: ${esc(t.no_label)}">•••</button></div>
       ${t.location_name ? `<div class="job-location">${ic('pin', 'xs')}${esc(t.location_name)}</div>` : ''}
@@ -1329,9 +1355,9 @@ function deliveryReport(t, mark = '') {
 function workActions(t) {
   return `<section class="panel stack">
     ${!['review','done'].includes(t.status) ? `<div class="bar">
-      ${t.hold_reason ? `<span class="note">Bekliyor · ${esc(t.hold_reason)} ${esc(t.remind_on)}</span>` : ''}
-      ${!t.started || t.hold_reason ? `<button class="btn" data-act="beginWork">${t.started?'Devam et':'Sahada başla'}</button>` : `<span>Başlangıç · ${fmtTime(t.started)}</span>`}
-      <button class="btn" data-act="pauseWork">Beklemeye al</button></div>` : ''}
+      ${t.status === 'hold' ? `<span class="note job-hold">${ST_ICON.hold}<span>${esc(holdLabel(t))}${t.remind_on ? ` · ${fmtDate(t.remind_on)}` : ''}</span></span>` : ''}
+      ${!t.started || t.status === 'hold' ? `<button class="btn" data-act="beginWork">${t.status === 'hold' ? 'Devam et' : 'Sahada başla'}</button>` : `<span>Başlangıç · ${fmtTime(t.started)}</span>`}
+      <button class="btn" data-act="pauseWork">${t.status === 'hold' ? 'Beklemeyi düzenle' : 'Beklemeye al'}</button></div>` : ''}
     ${planPanel(t)}
     <details class="delivery-fields"><summary>Müşteriye teslim bilgileri</summary>
       <form class="stack" data-form="delivery">
@@ -1424,10 +1450,19 @@ function viewAdmin() {
   if (!canDispatch()) return viewProfile();
   const activeN = S.allProjects.filter(p => !p.archived).length;
   const tabs = [['customers', 'Müşteriler', 'building', activeN], ['team', isMgr() ? 'Ekip' : 'Ekibim', 'users', S.users.length]];
-  if (isMgr()) tabs.push(['skills', 'Yetenekler', 'wrench', S.skills.length], ['satisfaction', 'Memnuniyet', 'chat', null], ['system', 'Sistem', 'gear', null]);
+  if (isMgr()) tabs.push(['skills', 'Yetenekler', 'wrench', S.skills.length], ['templates', 'İş şablonları', 'checklist', S.templates.length], ['satisfaction', 'Memnuniyet', 'chat', null], ['system', 'Sistem', 'gear', null]);
   if (!tabs.some(t => t[0] === S.admTab)) S.admTab = 'customers';
   return `<div class="tabs" role="tablist" aria-label="Yönetim">${tabs.map(([k, l, i, n]) => `<button role="tab" data-act="admTab" data-tab="${k}" aria-selected="${S.admTab === k}">${ic(i, 's')}${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`
-    + { customers: admCustomers, team: admTeam, skills: admSkills, satisfaction: admSatisfaction, system: admSystem }[S.admTab]();
+    + { customers: admCustomers, team: admTeam, skills: admSkills, templates: admTemplates, satisfaction: admSatisfaction, system: admSystem }[S.admTab]();
+}
+
+function admTemplates() {
+  return `<section class="panel stack">
+    <div class="bar"><button class="btn primary" data-act="editTemplate">${ic('plus','s')}Şablon ekle</button></div>
+    ${S.templates.map(t => `<button class="ucard" data-act="editTemplate" data-id="${esc(t.id)}">
+      ${ic(skill(t.skill_id)?.icon || 'checklist', 's')}<span><b>${esc(t.name)}</b><span class="sub">${esc(t.title)}</span></span>${ic('pen','s')}</button>`).join('')
+      || empty('checklist', 'İş şablonu yok')}
+  </section>`;
 }
 
 let ratingsSeq = 0;
@@ -1561,7 +1596,7 @@ function viewTrash() {
     <small class="muted">Silinen işler ${T.days} gün sonra fotoğraflarıyla birlikte kalıcı silinir. Bu sürede geri alınabilir.</small>
     ${T.can_purge ? `<label class="set-row">Saklama süresi<select class="select" data-change="trashDays" aria-label="Saklama süresi">${[7, 14, 30, 60, 90].map(n => `<option value="${n}" ${n === T.days ? 'selected' : ''}>${n} gün</option>`).join('')}</select></label>` : ''}
     ${T.items.length ? T.items.map(t => `<div class="mi trash-row">${ic('board')}<span><b>${esc(t.no_label)} · ${esc(t.title)}</b>
-      <small>${esc(t.project)} · ${t.photos} fotoğraf · ${esc(t.assignee)}</small>
+      <small>${esc(t.project)} · ${t.photos} fotoğraf${t.subtasks ? ` · ${t.subtasks} alt görev` : ''} · ${esc(t.assignee)}</small>
       <small>Silen ${esc(t.deleted_by)} · ${dateTime(t.deleted_at)} · Kalıcı silinme ${day(t.purge_on)}</small></span>
       <span class="trash-acts"><button class="btn" data-act="trashRestore" data-id="${t.id}">Geri al</button>${T.can_purge ? `<button class="btn bad icon" data-act="trashPurge" data-id="${t.id}" data-label="${esc(t.no_label)}" aria-label="Kalıcı sil" title="Kalıcı sil">${ic('trash', 's')}</button>` : ''}</span></div>`).join('')
       : empty('trash', 'Çöp kutusu boş')}
@@ -1634,7 +1669,7 @@ async function showSessions() {
 function renderModal() {
   const box = $('#modal'), m = S.modal;
   if (!m) { box.hidden = true; box.innerHTML = ''; return; }
-  const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, sessions: modalSessions, pw: modalPw }[m.kind](m);
+  const body = { customer: modalCustomer, user: modalUser, skill: modalSkill, template: modalTemplate, sessions: modalSessions, pw: modalPw }[m.kind](m);
   const profileClass = m.kind === 'customer' && m.profile ? ' customer-profile-modal' : '';
   box.hidden = false;
   box.innerHTML = `<div class="modal-wrap" data-act="modalBg"><div class="modal${profileClass}" role="dialog" aria-modal="true" aria-labelledby="m-title">${body}</div></div>`;
@@ -1642,6 +1677,32 @@ function renderModal() {
 }
 const mHead = (icon, title) => `<div class="sheet-top"><h3 id="m-title">${icon}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${title}</span></h3><button type="button" class="ib" data-act="modalClose" aria-label="Kapat">${ic('x')}</button></div>`;
 const fld = (id, label, icon, attrs = '', val = '') => `<label class="field"><span>${ic(icon, 'xs')}${label}</span><input id="${id}" class="input" value="${esc(val)}" ${attrs}></label>`;
+function templateFields(t = {}, titleRequired = false) {
+  return `${fld('job-title', 'Başlık', 'pen', 'name="title" maxlength="160"' + (titleRequired ? ' required' : ''), t.title)}
+    <label class="field">Açıklama<textarea class="input" name="description" rows="2" maxlength="1200">${esc(t.description)}</textarea></label>
+    <div class="facts">
+      <label class="field">Yetenek<select class="select" name="skill_id"><option value="">Belirtilmedi</option>
+        ${S.skills.map(k => `<option value="${esc(k.id)}" ${k.id === t.skill_id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>
+      <label class="field">Öncelik<select class="select" name="priority"><option value="normal">Normal</option>
+        <option value="high" ${t.priority === 'high' ? 'selected' : ''}>Acil</option></select></label>
+      ${fld('job-estimate', 'Tahmini süre (dakika)', 'clock', 'name="estimate_minutes" type="number" min="1" max="525600"', t.estimate_minutes)}
+    </div>
+    <label class="field">Kontrol listesi<textarea class="input" name="checklist" rows="3" maxlength="8050" placeholder="Her satıra bir madde">${esc(t.checklist?.join('\n'))}</textarea></label>`;
+}
+
+function modalTemplate(m) {
+  const t = S.templates.find(x => x.id === m.id) || {};
+  return mHead(ic('checklist'), m.id ? 'İş şablonunu düzenle' : 'Yeni iş şablonu') + `<form class="stack" data-form="taskTemplate">
+    ${fld('template-name', 'Şablon adı', 'checklist', 'name="name" required maxlength="120"', t.name)}
+    ${templateFields(t, true)}
+    <fieldset class="panel facts"><legend>Zorunlu fotoğraflar</legend>
+      ${Object.entries(TYPES).map(([kind, label]) => fld('template-' + kind, label, TYPE_IC[kind],
+        `name="${kind}" type="number" min="0" max="100"`, t.required_photos?.[kind] || 0)).join('')}</fieldset>
+    <div class="bar"><button class="btn primary">Kaydet</button>
+      ${m.id ? '<button type="button" class="btn bad" data-act="deleteTemplate">Sil</button>' : ''}</div>
+  </form>`;
+}
+
 function modalCustomer(m) {
   const p = m.profile?.project || proj(m.id) || {};
   const title = p.client || p.name || 'Müşteri profili';
@@ -1988,13 +2049,19 @@ function renderSheet() {
         ${p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${ic('phone', 'xs')}Ara</a>` : ''}${pos?.lat != null ? `<a href="${dirUrl(pos)}" target="_blank" rel="noopener">${ic('nav', 'xs')}Yol tarifi</a>` : ''}</div>
       ${p?.notes ? `<div class="note">${ic('chat', 's')}<span>${esc(p.notes)}</span></div>` : ''}
       <div class="facts">
-        <label class="field"><span>${ST_ICON[t.status]}Durum</span><select id="t-status" class="select" data-change="status" ${canEdit && (t.status !== 'done' || right('review')) ? '' : 'disabled'}>${STATUSES.map(s => `<option value="${s.id}"${t.status === s.id ? ' selected' : ''}${!right('review') && s.id === 'done' ? ' disabled' : ''}>${s.name}</option>`).join('')}</select></label>
+        <label class="field"><span>${ST_ICON[t.status]}Durum</span><select id="t-status" class="select" data-change="status" ${canEdit && (t.status !== 'done' || right('review')) ? '' : 'disabled'}>${STATUSES.map(s => `<option value="${s.id}"${t.status === s.id ? ' selected' : ''}${(!right('review') && s.id === 'done') || (s.id === 'hold' && ['review','done'].includes(t.status)) ? ' disabled' : ''}>${s.name}</option>`).join('')}</select></label>
         <label class="field"><span>${ic('user', 'xs')}Atanan</span><select id="t-assignee" class="select" data-change="assignee" ${disp ? '' : 'disabled'}><option value="">Havuz</option>${people.map(u => `<option value="${u.id}"${t.assignee_id === u.id ? ' selected' : ''}>${esc(u.name)}${u.availability?' · '+esc(availability[u.availability]):''}</option>`).join('')}</select></label>
         <label class="field"><span>${ic('wrench', 'xs')}Yetenek</span><select id="t-skill" class="select" data-change="skill" ${disp ? '' : 'disabled'}><option value="">Belirtilmedi</option>${S.skills.map(k => `<option value="${k.id}"${t.skill_id === k.id ? ' selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>
         <label class="field"><span>${ic('calendar', 'xs')}Son tarih</span><input id="t-due" type="date" class="input" value="${t.due}" data-change="due" ${canEdit && right('due') ? '' : 'disabled'}></label>
         <label class="field"><span>${ic('alert', 'xs')}Öncelik</span><select id="t-prio" class="select" data-change="priority" ${canEdit && right('priority') ? '' : 'disabled'}><option value="normal"${t.priority === 'normal' ? ' selected' : ''}>Normal</option><option value="high"${t.priority === 'high' ? ' selected' : ''}>Acil</option></select></label>
         ${canEdit ? jobLocationSelect(t.project_id, t.location_id, 'taskLocation', 't-location') : ''}
       </div>
+      ${t.description || t.estimate_minutes || Object.keys(t.required_photos || {}).length ? `<section class="panel stack">
+        ${t.description ? `<p class="job-description">${esc(t.description)}</p>` : ''}
+        ${t.estimate_minutes ? `<div class="bar">${ic('clock','s')}Tahmini süre · ${t.estimate_minutes} dk</div>` : ''}
+        ${Object.keys(t.required_photos || {}).length ? `<div class="bar">${ic('camera','s')}<b>Zorunlu fotoğraflar</b>
+          ${Object.entries(t.required_photos).map(([kind, goal]) => `<span class="pill">${TYPES[kind]} ${t.photos.filter(p=>p.type===kind).length}/${goal}</span>`).join('')}</div>` : ''}
+      </section>` : ''}
       ${t.ratings?.length ? `<section class="panel stack">
         <div class="sec-h"><h4>${ic('chat', 's')}Müşteri memnuniyeti</h4><span class="no">${t.ratings.length}</span></div>
         ${t.ratings.map(r => `<div class="stack">${ratingDetail(r)}</div>`).join('')}
@@ -2126,52 +2193,123 @@ function applyTheme() {
 
 /* ---------- eylemler ---------- */
 // Bağımsız diyalog, canlı pano güncellemelerinde girilen değeri korur.
-function taskDialog(title, label, control, submit, withLocation = false) {
+function taskDialog(title, fields, submit, collect, prepare) {
   return new Promise(resolve => {
+    if (document.querySelector('dialog[open]')) return resolve(null);
     const dialog = document.createElement('dialog');
     dialog.className = 'task-dialog';
     dialog.setAttribute('aria-labelledby', 'task-question');
     dialog.innerHTML = `<form class="stack">
       <h2 id="task-question">${esc(title)}</h2>
-      <label class="field"><span>${esc(label)}</span>${control}</label>
-      ${withLocation ? jobLocationSelect(null, null, '', 'new-task-location') : ''}
+      ${fields}
       <div class="bar"><button type="button" class="btn">Vazgeç</button>
         <button type="submit" class="btn primary">${esc(submit)}</button></div>
     </form>`;
     document.body.append(dialog);
-    const field = dialog.querySelector('select, textarea');
-    const location = dialog.querySelector('#new-task-location');
-    if (location) {
-      const updateLocations = () => {
-        const rows = locationsOf(field.value);
-        location.innerHTML = locationOptions(rows);
-        location.closest('label').hidden = !rows.length;
-      };
-      field.addEventListener('change', updateLocations);
-      updateLocations();
-    }
+    const form = dialog.querySelector('form');
+    let result = null;
+    prepare?.(form);
     dialog.querySelector('button').onclick = () => dialog.close();
-    field.oninput = () => field.setCustomValidity('');
+    form.oninput = e => e.target.setCustomValidity?.('');
     dialog.onsubmit = e => {
       e.preventDefault();
-      if (!field.value.trim()) {
-        field.setCustomValidity('Açıklama yaz.');
-        field.reportValidity();
-        return;
-      }
-      const remind = dialog.querySelector('#work-reminder');
-      const value = field.value.trim();
-      if (location) dialog.close(JSON.stringify({project_id: value, location_id: location.value || null}));
-      else dialog.close(remind ? JSON.stringify({reason:value,remind:remind.value}) : value);
+      result = collect(form);
+      if (result) dialog.close();
     };
-    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue); };
+    dialog.onclose = () => { dialog.remove(); resolve(result); };
     dialog.showModal();
   });
 }
 
+function requiredText(field) {
+  const value = field.value.trim();
+  if (!value) {
+    field.setCustomValidity('Bu alanı doldur.');
+    field.reportValidity();
+  }
+  return value;
+}
+
+function assigneeField() {
+  return `<label class="field">Atanan<select class="select" name="assignee_id"><option value="">Havuz</option>
+    ${assignable().map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</select></label>`;
+}
+
+function readTemplateFields(d) {
+  return {title:d.get('title'), description:d.get('description'), skill_id:d.get('skill_id') || null,
+    priority:d.get('priority'), estimate_minutes:Number(d.get('estimate_minutes')) || null,
+    checklist:d.get('checklist').split('\n').map(line => line.trim()).filter(Boolean)};
+}
+
+function askNewJob() {
+  const fields = `<label class="field">Müşteri<select class="select" name="project_id" required autofocus>
+      <option value="" hidden>Müşteri seç</option>
+      ${S.projects.map(p => `<option value="${esc(p.id)}" ${S.project === p.id || S.projects.length === 1 ? 'selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}
+    </select></label>
+    ${jobLocationSelect(null, null, '', 'new-task-location')}
+    <label class="field" ${S.templates.length ? '' : 'hidden'}>İş şablonu<select class="select" name="template_id">
+      <option value="">Şablonsuz</option>${S.templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}
+    </select></label>
+    ${templateFields()}<small class="muted" id="new-job-photo-requirements"></small>${assigneeField()}`;
+  return taskDialog('Yeni iş', fields, 'İş oluştur', form => {
+    const d = new FormData(form);
+    return {...readTemplateFields(d), project_id:d.get('project_id'), template_id:d.get('template_id') || null,
+      location_id:form.querySelector('#new-task-location').value || null, assignee_id:d.get('assignee_id') || null};
+  }, form => {
+    const location = form.querySelector('#new-task-location');
+    const updateLocations = () => {
+      const rows = locationsOf(form.elements.project_id.value);
+      location.innerHTML = locationOptions(rows);
+      location.closest('label').hidden = !rows.length;
+    };
+    form.elements.project_id.onchange = updateLocations;
+    updateLocations();
+    form.elements.template_id.onchange = () => {
+      const t = S.templates.find(x => x.id === form.elements.template_id.value) || {};
+      for (const name of ['title','description','skill_id','estimate_minutes']) form.elements[name].value = t[name] ?? '';
+      form.elements.priority.value = t.priority || 'normal';
+      form.elements.checklist.value = (t.checklist || []).join('\n');
+      const counts = Object.entries(t.required_photos || {}).map(([kind, n]) => `${TYPES[kind]} × ${n}`);
+      form.querySelector('#new-job-photo-requirements').textContent = counts.length ? 'Zorunlu fotoğraflar · ' + counts.join(' · ') : '';
+    };
+  });
+}
+
+function askHold(t) {
+  const fields = `<label class="field">Bekleme nedeni<select class="select" name="hold_reason" required autofocus>
+      <option value="">Neden seç</option>${Object.entries(S.holdReasons).map(([key, label]) =>
+        `<option value="${key}" ${t.hold_reason === key ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+    <label class="field" id="hold-note">Açıklama<textarea class="input" name="hold_note" maxlength="300">${esc(t.hold_note)}</textarea></label>
+    <label class="field">Hatırlatma tarihi<input class="input" type="date" name="remind" value="${esc(t.remind_on)}"></label>`;
+  return taskDialog('Beklemeye al', fields, 'Kaydet', form => {
+    const {hold_note, hold_reason} = form.elements;
+    if (hold_note.required && !requiredText(hold_note)) return null;
+    return {status:'hold', hold_reason:hold_reason.value, hold_note:hold_note.required ? hold_note.value.trim() : '',
+      remind:form.elements.remind.value || null};
+  }, form => {
+    const updateNote = () => {
+      const other = form.elements.hold_reason.value === 'other';
+      const note = form.elements.hold_note;
+      note.required = other;
+      note.disabled = !other;
+      note.setCustomValidity('');
+      note.closest('label').hidden = !other;
+    };
+    form.elements.hold_reason.onchange = updateNote;
+    updateNote();
+  });
+}
+
 function askClosing(t) {
-  return taskDialog(t.no_label + ' · ' + t.title, 'Kapanış açıklaması (zorunlu)',
-    '<textarea class="input" required maxlength="500" autofocus placeholder="Ne yapıldı veya iş neden kapatılıyor?"></textarea>', 'İşi kapat');
+  return taskDialog(t.no_label + ' · ' + t.title, `<label class="field">Kapanış açıklaması (zorunlu)
+    <textarea class="input" name="reason" required maxlength="500" autofocus placeholder="Ne yapıldı veya iş neden kapatılıyor?"></textarea>
+    </label>`, 'İşi kapat', form => requiredText(form.elements.reason));
+}
+
+async function setHold(t) {
+  if (['review','done'].includes(t.status)) return;
+  const data = await askHold(t);
+  if (data) await run(() => api('PATCH', `/api/tasks/${t.id}`, {...data, version:t.version}), 'Bekleme kaydedildi');
 }
 
 async function moveTask(id, to) {
@@ -2180,9 +2318,10 @@ async function moveTask(id, to) {
     toast('Bu durum değişikliği için onay yetkisi gerekiyor.');
     return;
   }
-  if (to === 'done') {
+  if (to === 'done' || to === 'hold') {
     const select = $('#t-status');
     if (select && S.open === id) select.value = t.status;
+    if (to === 'hold') return setHold(t);
     const reason = await askClosing(t);
     if (!reason) return;
     return run(() => api('PATCH', `/api/tasks/${id}`, { status: to, reason, version: t.version }), 'İş kapatıldı');
@@ -2192,8 +2331,11 @@ async function moveTask(id, to) {
   if (ok === null && task(id)?.status === to) { task(id).status = prev; render(); }
 }
 function step(id, dir) {
-  const t = task(id); const i = STATUSES.findIndex(s => s.id === t.status) + dir;
-  if (i >= 0 && i < STATUSES.length) moveTask(id, STATUSES[i].id);
+  const t = task(id);
+  if (t.status === 'hold') return moveTask(id, dir > 0 ? 'progress' : 'open');
+  const states = STATUSES.filter(s => s.id !== 'hold');
+  const next = states[states.findIndex(s => s.id === t.status) + dir];
+  if (next) moveTask(id, next.id);
 }
 const patchTask = (body, msg) => { const t = task(S.open); return run(() => api('PATCH', `/api/tasks/${t.id}`, { ...body, version: t.version }), msg); };
 
@@ -2489,6 +2631,7 @@ const acts = {
   savedFilters: () => {
     try { S.filters=JSON.parse(store.get('filter-'+S.me.id)); } catch { S.filters=null; }
     if (!S.filters) { toast('Kayıtlı filtre yok.'); return; }
+    S.mcol = S.filters.status || (S.filters.hold ? 'hold' : S.mcol);
     S.filtersOpen=true; S.quick=''; renderMain();
   },
   refreshMail: syncMail,
@@ -2501,14 +2644,7 @@ const acts = {
     catch (err) { fail(err); }
   },
   beginWork: () => patchTask({work:'start'},'Çalışma başladı'),
-  pauseWork: async () => {
-    const t = task(S.open);
-    const reason = await taskDialog('Beklemeye al','Bekleme nedeni','<textarea class="input" required maxlength="300" placeholder="Malzeme, müşteri, hava koşulları…"></textarea><label class="field">Hatırlatma tarihi<input class="input" type="date" id="work-reminder"></label>', 'Kaydet');
-    if (reason && S.open === t.id) {
-      const data = JSON.parse(reason);
-      await patchTask({work:'pause',...data},'Beklemeye alındı');
-    }
-  },
+  pauseWork: () => setHold(task(S.open)),
   allReports: () => { S.reportTask = null; S.reportMode = 'photos'; renderMain(); },
   deliveryPdf: a => {
     const t = task(a.dataset.id);
@@ -2642,6 +2778,13 @@ const acts = {
   custArchive: async () => { const p = S.modal.profile.project; const r = await run(() => api('PATCH', `/api/projects/${p.id}`, { archived: !p.archived }), p.archived ? 'Arşivden çıkarıldı' : 'Arşivlendi'); if (r) acts.modalClose(); },
   custDelete: async a => { if (!confirm('Müşteri kalıcı olarak silinsin mi?')) return; const r = await run(() => api('DELETE', `/api/projects/${a.dataset.id}`), 'Müşteri silindi'); if (r) acts.modalClose(); },
   skillDelete: async a => { if (!confirm('Yetenek silinsin mi? Kişilerden ve işlerden de kalkar.')) return; const r = await run(() => api('DELETE', `/api/skills/${a.dataset.id}`), 'Yetenek silindi'); if (r) acts.modalClose(); },
+  editTemplate: a => { S.modal = {kind:'template', id:a.dataset.id}; renderModal(); },
+  deleteTemplate: async () => {
+    const m = S.modal;
+    if (!confirm('İş şablonu silinsin mi?')) return;
+    const r = await run(() => api('DELETE', `/api/task-templates/${m.id}`), 'Şablon silindi');
+    if (r && S.modal === m) acts.modalClose();
+  },
   muRevoke: a => run(() => api('PATCH', `/api/users/${a.dataset.id}`, { revoke_sessions: true }), 'Oturumlar kapatıldı'),
   assignTo: a => { const t = task(S.open); if (t.assignee_id !== a.dataset.uid) patchTask({ assignee_id: a.dataset.uid }, `${esc(nameOf(a.dataset.uid))} atandı`); },
   mode: a => { S.quick = ''; S.boardMode = a.dataset.mode; render(); },
@@ -2699,19 +2842,14 @@ const acts = {
       await run(() => api('POST', `/api/tasks/${tid}/signature?signer=${encodeURIComponent(name)}`, blob), 'İmza kaydedildi');
     }, 'image/png');
   },
-  delTask: () => { const t = task(S.open); if (confirm(`${t.no_label} çöp kutusuna taşınsın mı? ${S.settings.trash_days || 30} gün içinde geri alınabilir.`)) { S.open = null; run(() => api('DELETE', `/api/tasks/${t.id}`), `${esc(t.no_label)} çöp kutusuna taşındı<button class="toast-act" data-act="trashRestore" data-id="${t.id}">Geri al</button>`); } },
+  delTask: () => { const t = task(S.open); if (confirm(`${t.no_label}${subtasks(t.id).length ? ' ve alt görevleri' : ''} çöp kutusuna taşınsın mı? ${S.settings.trash_days || 30} gün içinde geri alınabilir.`)) { S.open = null; run(() => api('DELETE', `/api/tasks/${t.id}`), `${esc(t.no_label)} çöp kutusuna taşındı<button class="toast-act" data-act="trashRestore" data-id="${t.id}">Geri al</button>`); } },
   auditMore: a => { a.disabled = true; loadAudit(true); },
   trashRestore: async a => { a.disabled = true; const r = await run(() => api('POST', `/api/trash/${a.dataset.id}/restore`), 'İş geri alındı'); if (!r) a.disabled = false; },
   trashPurge: a => { if (!confirm(`${a.dataset.label} kalıcı olarak silinsin mi? Fotoğrafları ve imzası da silinir. Bu işlem geri alınamaz.`)) return; run(() => api('DELETE', `/api/trash/${a.dataset.id}`), 'İş kalıcı olarak silindi'); },
   newTask: async () => {
     if (!S.projects.length) { acts.admNew({ dataset: { kind: 'customer' } }); return; }
-    const selection = await taskDialog('Yeni iş', 'Müşteri',
-      `<select class="select" required autofocus>
-        <option value="" hidden>Müşteri seç</option>
-        ${S.projects.map(p => `<option value="${esc(p.id)}"${S.project === p.id || S.projects.length === 1 ? ' selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}
-      </select>`, 'İş oluştur', true);
-    if (!selection) return;
-    const body = JSON.parse(selection);
+    const body = await askNewJob();
+    if (!body) return;
     const r = await run(() => api('POST', '/api/tasks', body));
     if (r) {
       if (S.project !== 'all') S.project = body.project_id;
@@ -2920,6 +3058,17 @@ const changes = {
 const forms = {
   createTaskShare,
   shareNote: saveShareNote,
+  taskTemplate: async form => {
+    const m = S.modal;
+    const d = new FormData(form);
+    const required_photos = Object.fromEntries(Object.keys(TYPES).filter(kind => Number(d.get(kind)))
+      .map(kind => [kind, Number(d.get(kind))]));
+    const body = {...readTemplateFields(d), name:d.get('name'), required_photos};
+    const r = await run(() => m.id
+      ? api('PATCH', `/api/task-templates/${m.id}`, body)
+      : api('POST', '/api/task-templates', body), 'Şablon kaydedildi');
+    if (r && S.modal === m) acts.modalClose();
+  },
   location: async f => {
     const m = S.modal, l = m.locationEdit;
     const body = Object.fromEntries(new FormData(f));
@@ -2947,6 +3096,7 @@ const forms = {
     const d = new FormData(form), save = d.has('save');
     d.delete('save');
     S.filters = Object.fromEntries(d);
+    S.mcol = S.filters.status || (S.filters.hold ? 'hold' : S.mcol);
     if (save) store.set('filter-'+S.me.id,JSON.stringify(S.filters));
     S.quick=''; S.filtersOpen = true; renderMain();
   },

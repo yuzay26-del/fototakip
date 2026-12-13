@@ -414,7 +414,10 @@ class FotoTakipServer(ThreadingHTTPServer):
             try:
                 con = db.connect(self.cfg.db_path)
                 try:
-                    if api.scheduled_jobs(con, date.today().isoformat()):
+                    today = date.today().isoformat()
+                    jobs = api.scheduled_jobs(con, today)
+                    reminders = api.scheduled_hold_reminders(con, today)
+                    if jobs or reminders:
                         self.bus.publish({"type": "refresh"})
                     if reports.scheduled_reports(con):
                         self.bus.publish({"type": "refresh"})

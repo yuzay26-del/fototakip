@@ -4,7 +4,9 @@ Açık işler ve bekleyen kararlar listesi. Bağlayıcı bir çalışma kuralı 
 
 **Etiketler:** A Android · S Sunucu · U Arayüz · G Güvenlik · T Test · Y Yayın · **İ** sahibin kararı gerekir
 
-Son denetim: **1.8.0**. 133 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Belge doğrulama ve raporlar Codex ajanıyla yazıldı. Claude denetiminde iki sorun bulundu ve düzeltildi: herkese açık belge ucuyla işlem geçmişinin doldurulabilmesi, rapor iş yükü tablosunda true/false. Şema 11, Android sürüm kodu 13.
+Son denetim: **1.9.0**. 142 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Bekleme nedenleri, iş şablonları ve alt görevler Codex ajanıyla yazıldı, Claude denetledi: göç 12'nin tasks/notices yeniden kurulumunda sütun kaybı olmadığı v11 veritabanı göç ettirilerek doğrulandı. Şema 12, Android sürüm kodu 14.
+
+Önceki denetim: **1.8.0**. 133 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Belge doğrulama ve raporlar Codex ajanıyla yazıldı. Claude denetiminde iki sorun bulundu ve düzeltildi: herkese açık belge ucuyla işlem geçmişinin doldurulabilmesi, rapor iş yükü tablosunda true/false. Şema 11, Android sürüm kodu 13.
 
 Önceki denetim: **1.7.0**. 126 Python testi Linux'ta Pillow'lu ve Pillow'suz geçiyor. Memnuniyet puanı ve çoklu lokasyon Codex ajanıyla yazıldı, Claude denetledi (puan formu, düşük puan listesi, yorumun kaçışlı gösterimi ve lokasyon ağacı 375 px'te gözle kontrol edildi). Şema 10, Android sürüm kodu 12.
 

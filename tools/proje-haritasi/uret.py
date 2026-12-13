@@ -215,6 +215,7 @@ def build(R, raw):
     # arayüz → API (koddan)
     CTX = {'reload': 'ui.shell', 'uploadGroup': 'ui.camera', 'doLogin': 'ui.login', 'doSetup': 'ui.login', 'boot': 'ui.login', 'setPickPoint': 'ui.map',
            'duplicateJob': 'ui.sheet', 'bulk': 'ui.board',
+           'setHold': 'ui.sheet', 'taskTemplate': 'ui.admin', 'deleteTemplate': 'ui.admin',
            'syncMail': 'ui.shell', 'composeNotice': 'ui.shell', 'mailAction': 'ui.shell', 'availability': 'ui.profile',
            'item': 'ui.board', 'taskRight': 'ui.admin',
            'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'loadCustomerProfile': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',

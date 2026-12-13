@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 SCHEMA = """
 CREATE TABLE users (
@@ -346,9 +346,102 @@ MIGRATIONS = {
         PRIMARY KEY (user_id, run_date)
     )
     """,
+    12: """
+    CREATE TABLE tasks_new (
+        id TEXT PRIMARY KEY,
+        no INTEGER NOT NULL UNIQUE,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        title TEXT NOT NULL,
+        untitled INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (status IN ('open','progress','hold','review','done')),
+        assignee_id TEXT REFERENCES users(id),
+        due TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal','high')),
+        rejected_reason TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        skill_id TEXT REFERENCES skills(id) ON DELETE SET NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        strict_close INTEGER NOT NULL DEFAULT 0,
+        warranty TEXT,
+        parent_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+        repeat_days INTEGER NOT NULL DEFAULT 0,
+        repeat_on TEXT,
+        planner TEXT,
+        delivery TEXT NOT NULL DEFAULT '',
+        materials TEXT NOT NULL DEFAULT '',
+        advice TEXT NOT NULL DEFAULT '',
+        started TEXT,
+        hold_reason TEXT NOT NULL DEFAULT '',
+        remind_on TEXT,
+        deleted_at TEXT,
+        deleted_by TEXT,
+        public_note TEXT NOT NULL DEFAULT '',
+        location_id TEXT REFERENCES locations(id),
+        hold_note TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        estimate_minutes INTEGER,
+        required_photos TEXT NOT NULL DEFAULT '{}',
+        trash_root_id TEXT REFERENCES tasks(id) ON DELETE SET NULL
+    );
+    INSERT INTO tasks_new
+        SELECT id,no,project_id,title,untitled,
+            CASE WHEN status IN ('open','progress') AND hold_reason<>'' THEN 'hold' ELSE status END,
+            assignee_id,due,priority,rejected_reason,created_by,created_at,updated_at,version,skill_id,
+            archived,strict_close,warranty,parent_id,repeat_days,repeat_on,planner,delivery,materials,advice,
+            started,CASE WHEN hold_reason<>'' THEN 'other' ELSE '' END,remind_on,deleted_at,deleted_by,
+            public_note,location_id,hold_reason,'',NULL,'{}',NULL FROM tasks;
+    DROP TABLE tasks;
+    ALTER TABLE tasks_new RENAME TO tasks;
+    CREATE INDEX idx_tasks_project ON tasks(project_id);
+    CREATE INDEX idx_tasks_assignee ON tasks(assignee_id);
+    CREATE INDEX jobs_repeat ON tasks(repeat_on);
+    CREATE INDEX tasks_deleted ON tasks(deleted_at);
+    CREATE INDEX tasks_location ON tasks(location_id);
+    CREATE INDEX tasks_parent ON tasks(parent_id);
+    CREATE INDEX tasks_trash_root ON tasks(trash_root_id);
+    CREATE INDEX tasks_remind ON tasks(remind_on) WHERE status='hold' AND deleted_at IS NULL;
+    WITH RECURSIVE tree(id, root, deleted_at, deleted_by) AS (
+        SELECT id,id,deleted_at,deleted_by FROM tasks WHERE deleted_at IS NOT NULL
+        UNION ALL
+        SELECT t.id, tree.root, tree.deleted_at, tree.deleted_by FROM tasks t JOIN tree ON t.parent_id=tree.id
+        WHERE t.deleted_at IS NULL
+    )
+    UPDATE tasks SET (trash_root_id,deleted_at,deleted_by) =
+        (SELECT root,deleted_at,deleted_by FROM tree WHERE tree.id=tasks.id)
+    WHERE tasks.deleted_at IS NULL AND tasks.id IN (SELECT id FROM tree);
+    CREATE TABLE task_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        skill_id TEXT REFERENCES skills(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        checklist TEXT NOT NULL DEFAULT '[]',
+        required_photos TEXT NOT NULL DEFAULT '{}',
+        estimate_minutes INTEGER,
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal','high'))
+    );
+    CREATE TABLE notices_new (
+        id TEXT PRIMARY KEY, sender TEXT REFERENCES users(id),
+        title TEXT NOT NULL, message TEXT NOT NULL, due INTEGER NOT NULL,
+        require_ack INTEGER NOT NULL, created_at TEXT NOT NULL,
+        rating_id TEXT UNIQUE REFERENCES satisfaction(share_id) ON DELETE CASCADE,
+        hold_task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+        hold_day TEXT,
+        UNIQUE (hold_task_id,hold_day),
+        CHECK ((sender IS NOT NULL) + (rating_id IS NOT NULL) + (hold_task_id IS NOT NULL) = 1),
+        CHECK ((hold_task_id IS NULL) = (hold_day IS NULL))
+    );
+    INSERT INTO notices_new(id,sender,title,message,due,require_ack,created_at,rating_id)
+        SELECT id,sender,title,message,due,require_ack,created_at,rating_id FROM notices;
+    DROP TABLE notices;
+    ALTER TABLE notices_new RENAME TO notices
+    """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.
-REBUILD_MIGRATIONS = {4, 10}
+REBUILD_MIGRATIONS = {4, 10, 12}
 
 # SQLite aynı anda tek yazıcıya izin verir; yazmaları süreç içinde sıraya sokuyoruz.
 WRITE_LOCK = threading.RLock()

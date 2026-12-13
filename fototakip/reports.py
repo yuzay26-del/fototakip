@@ -24,7 +24,8 @@ COLUMNS = [
     ("assignee", "Sorumlu"), ("team", "Ekip"), ("opened", "Açılış tarihi"),
     ("completed", "Kapanış tarihi"), ("due", "Planlanan teslim"),
 ]
-STATES = {"open": "Açık", "progress": "Devam ediyor", "review": "Onay bekliyor", "done": "Tamamlandı"}
+STATES = {"open": "Açık", "progress": "Devam ediyor", "hold": "Beklemede",
+          "review": "Onay bekliyor", "done": "Tamamlandı"}
 DEFAULT_SCHEDULE = {"frequency": "off", "send_at": "17:00", "weekday": 0}
 FREQUENCIES = {"off": "Kapalı", "daily": "Günlük", "weekly": "Haftalık"}
 WEEKDAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
@@ -90,7 +91,7 @@ def generate(con, user, kind, day, pid=None, frequency=None):
         active = task["status"] != "done"
         flags = {"opened": start <= opened <= end, "completed": start <= completed <= end,
                  "late": active and task["due"] < today,
-                 "waiting": active and (bool(task["hold_reason"]) or task["status"] == "review"),
+                 "waiting": active and (bool(task["hold_reason"]) or task["status"] in ("hold", "review")),
                  "tomorrow": active and task["due"] == tomorrow}
         in_period = flags["opened"] or flags["completed"] or start <= task["due"] <= end
         if kind in ("daily", "weekly", "monthly") and not in_period:

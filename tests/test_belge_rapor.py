@@ -304,9 +304,10 @@ class BelgeRaporMigrationTest(unittest.TestCase):
             db.init(path)
             db.init(path)
             with closing(db.connect(path)) as con:
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 11)
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
                 for table, rows in preserved.items():
-                    self.assertEqual(con.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall(), rows)
+                    columns = ",".join(rows[0].keys()) if rows else "*"
+                    self.assertEqual(con.execute(f"SELECT {columns} FROM {table} ORDER BY rowid").fetchall(), rows)
                 for table in ("documents", "document_keys", "report_schedules", "report_runs"):
                     self.assertEqual(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
                 self.assertEqual(con.execute("PRAGMA foreign_key_check").fetchall(), [])

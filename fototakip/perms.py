@@ -191,3 +191,8 @@ def can_receive_rating_notice(con, user, task, assignee):
     """Sorumlunun üstleri: ekip lideri, yöneticiler ve sahipler; havuzda yönetici ve sahip."""
     return can_see_task(con, user, task) and (
         can_notify(user, assignee) if assignee else is_admin(user))
+
+
+def can_receive_hold_notice(con, user, task, assignee):
+    eligible = (user["id"] == assignee["id"] or can_notify(user, assignee)) if assignee else is_admin(user)
+    return eligible and can_see_task(con, user, task)

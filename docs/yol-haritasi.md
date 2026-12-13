@@ -1,5 +1,11 @@
 # FotoTakip geliştirme yol haritası
 
+## 1.9.0 uygulama durumu
+
+- **11** Beklemede durumunda yedi nedenden biri seçilir. Diğer için açıklama zorunludur. Neden iş kartında, geçmişte ve filtrede yer alır. Hatırlatma tarihinden itibaren iş beklediği sürece sorumlu ve üstleri günde bir uygulama içi bildirim alır. Madde kapsamında açık iş kalmadı.
+- **15** Yönetici iş şablonunda yetenek, başlık, açıklama, kontrol listesi, tür bazında zorunlu fotoğraf sayısı, tahmini süre ve öncelik tanımlar. Yeni işe uygulanan fotoğraf şartları işte saklanır ve kapanışta denetlenir. Şablon yönetimi işlem geçmişine yazılır. Madde kapsamında açık iş kalmadı.
+- **14** Alt görevler kendi sorumlusu, durumu ve fotoğraflarıyla iş yetkilerine göre görünür. Ana iş kartı görünür görevlerin ilerlemesini gösterir. Açık alt görevler ana işin kapanışını engeller. Ana işi çöpe taşıma, geri alma ve kalıcı silme alt görevleri de kapsar. Madde kapsamında açık iş kalmadı.
+
 ## 1.8.0 uygulama durumu
 
 - **36** Tek iş ve toplu teslim ile fotoğraflı müşteri önizlemeleri korunur. Günlük personel, haftalık yönetim, aylık işletme, gecikme, müşteri ve garanti raporları kullanıcının görebildiği işlerden hazırlanır. Yeni raporlar yazdırılabilir HTML ve Excel uyumlu CSV sunar. Malzeme bilgisi mevcut teslim formunda yer alır. Bağımsız malzeme raporu açık.
