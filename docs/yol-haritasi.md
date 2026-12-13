@@ -1,5 +1,11 @@
 # FotoTakip geliştirme yol haritası
 
+## 1.8.0 uygulama durumu
+
+- **36** Tek iş ve toplu teslim ile fotoğraflı müşteri önizlemeleri korunur. Günlük personel, haftalık yönetim, aylık işletme, gecikme, müşteri ve garanti raporları kullanıcının görebildiği işlerden hazırlanır. Yeni raporlar yazdırılabilir HTML ve Excel uyumlu CSV sunar. Malzeme bilgisi mevcut teslim formunda yer alır. Bağımsız malzeme raporu açık.
+- **37** Sahip ve yöneticiler kendi günlük ya da haftalık rapor zamanını sunucu yerel saatine göre seçer. Arka plan işçisi açılan, tamamlanan, geciken, bekleyen ve ertesi gün planlanan işleri ekip yüküyle özetler. Her hesap aynı gün en fazla bir rapor alır. Çıktılar uygulama içindeki duyuru kutusundan açılır.
+- **38** Teslim belgeleri ve raporlar numara ile kanonik kaynak içeriğinin SHA-256 özetini alır. Tünel çalışıyorsa çıktıda doğrulama QR kodu yer alır. Tünel kapalıyken belge numarası kullanılır. Aynı takip bağlantısında içerik değişene kadar aynı belge numarası kullanılır. Her belge için son 20 doğrulama anahtarı saklanır. Doğrulama, belgenin kaydını ve iş bilgilerinin düzenleme anından beri değişip değişmediğini denetler. Önceki sürümlerde üretilen çıktılar ile PDF dosyasının kendi baytlarının doğrulanması açık.
+
 ## 1.7.0 uygulama durumu
 
 - **31** Müşteri profilinde şube, bina, blok ve bölümler hiyerarşik olarak yönetilir. İşe isteğe bağlı lokasyon atanır. Adı iş kartında, ayrıntısında, aramada ve müşteri takip sayfasında yer alır. Harita lokasyonun koordinatı yoksa müşteri konumunu kullanır. Madde kapsamında açık iş kalmadı.

@@ -292,7 +292,7 @@ async function reload() {
   const epoch = authEpoch;
   const d = await api('GET', '/api/bootstrap');
   if (epoch !== authEpoch) return;
-  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.trash = null; S.audit = null; S.lowRatings = null; S.lowRatingsError = ''; }
+  if (S.me?.id !== d.me.id) { S.integ = null; S.modal = null; renderModal(); mailbox = null; S.filters=null; S.reports=null; S.mailTab = 'inbox'; S.reportTask = null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; S.reportFilters = null; S.reportSchedule = null; S.trash = null; S.audit = null; S.lowRatings = null; S.lowRatingsError = ''; }
   Object.assign(S, { me: d.me, users: d.users, allProjects: d.projects, projects: d.projects.filter(p => !p.archived), skills: d.skills || [],
     tasks: d.tasks, photos: d.photos, locations: d.locations || [], settings: d.settings, loaded: true });
   syncMail();
@@ -566,7 +566,8 @@ function noticeBoard() {
       return `<article class="panel stack notice-item"><div class="bar"><b class="grow">${esc(n.title)}</b>
         ${incoming && !opened ? '<span class="pill">Yeni</span>' : ''}</div>
         <small>${incoming ? esc(n.name)+' · ' : ''}${dateTime(n.due*1000)}</small>
-        ${opened ? `<p>${esc(n.message)}</p>` : btn('open','Duyuruyu aç')}
+        ${opened ? `<p class="notice-message">${esc(n.message)}</p>` : btn('open','Duyuruyu aç')}
+        ${opened && n.report_id ? `<button class="btn" data-act="openAutoReport" data-id="${esc(n.report_id)}">Raporu aç</button>` : ''}
         ${opened && n.task_id ? `<button class="btn" data-act="open" data-id="${esc(n.task_id)}">İşi aç</button>` : ''}
         ${incoming ? (n.require_ack && opened ? (n.confirmed ? '<b>Onayladınız</b>' : btn('confirm','Okudum ve anladım')) : '') :
           `<details><summary>${n.people.length} alıcı${n.pending ? '' : ' · '+n.people.filter(p=>p.opened).length+' okudu'}</summary>
@@ -1173,7 +1174,129 @@ function startWatch(fly) {
 }
 
 /* ---------- rapor ---------- */
-function deliveryReport(t) {
+const REPORT_TYPES = {
+  daily: 'Günlük personel', weekly: 'Haftalık yönetim', monthly: 'Aylık işletme',
+  late: 'Gecikme', customer: 'Müşteri', warranty: 'Garanti'
+};
+const REPORT_PERIODS = ['daily', 'weekly', 'monthly'];
+const WEEKDAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+
+function documentMark(doc) {
+  return `<div class="document-mark"><div><b>Belge no · ${esc(doc.number)}</b>
+    <small>${dateTime(doc.issued_at)}</small></div>
+    ${doc.url ? `<a href="${esc(doc.url)}" aria-label="Belge doğrulama QR kodu" rel="noreferrer">${qrSvg(doc.url)}</a>` : ''}</div>`;
+}
+
+function reportSchedulePanel() {
+  if (!isMgr()) return '';
+  const schedule = S.reportSchedule;
+  if (!schedule) return '<button class="btn" data-act="showReportSchedule">Otomatik rapor ayarları</button>';
+  const options = [['off', 'Kapalı'], ['daily', 'Günlük'], ['weekly', 'Haftalık']];
+  return `<form class="panel stack" data-form="reportSchedule">
+    <h3>Otomatik raporlar</h3>
+    <label class="field">Gönderim sıklığı<select class="select" name="frequency" data-change="reportFrequency">
+      ${options.map(([kind, label]) => `<option value="${kind}" ${schedule.frequency === kind ? 'selected' : ''}>${label}</option>`).join('')}
+    </select></label>
+    <label class="field">Gönderim saati (sunucu saati)<input class="input" type="time" name="send_at" required value="${esc(schedule.send_at)}"></label>
+    <label class="field" data-report-weekday ${schedule.frequency === 'weekly' ? '' : 'hidden'}>Gönderim günü<select class="select" name="weekday">
+      ${WEEKDAYS.map((day, i) => `<option value="${i}" ${schedule.weekday === i ? 'selected' : ''}>${day}</option>`).join('')}
+    </select></label>
+    <div class="bar"><button class="btn primary">Kaydet</button><button type="button" class="btn" data-act="hideReportSchedule">Kapat</button></div>
+  </form>`;
+}
+
+function reportPicker() {
+  const filters = S.reportFilters || {};
+  const kind = filters.kind || 'daily';
+  return `<div class="stack no-print"><form class="panel stack" data-form="generateReport">
+    <label class="field">Rapor türü<select class="select" name="kind" data-change="reportKind">
+      ${Object.entries(REPORT_TYPES).map(([id, title]) => `<option value="${id}" ${id === kind ? 'selected' : ''}>${title}</option>`).join('')}
+    </select></label>
+    <label class="field" data-report-date ${REPORT_PERIODS.includes(kind) ? '' : 'hidden'}>Rapor tarihi
+      <input class="input" type="date" name="date" value="${esc(filters.date || todayStr())}" ${REPORT_PERIODS.includes(kind) ? 'required' : 'disabled'}>
+    </label>
+    <label class="field" data-report-customer ${kind === 'customer' ? '' : 'hidden'}>Müşteri
+      <select class="select" name="project_id" ${kind === 'customer' ? 'required' : 'disabled'}>
+        <option value="">Müşteri seç</option>
+        ${S.allProjects.map(p => `<option value="${esc(p.id)}" ${p.id === (filters.project_id || S.repProj) ? 'selected' : ''}>${esc(p.client || p.name)}</option>`).join('')}
+      </select>
+    </label>
+    <div class="bar"><button class="btn primary">Rapor oluştur</button>
+      <button type="button" class="btn" data-act="allReports">Fotoğraflı müşteri raporu</button></div>
+  </form>${reportSchedulePanel()}</div>`;
+}
+
+function reportTable(columns, rows) {
+  return `<div class="report-table"><table><thead><tr>${columns.map(label => `<th scope="col">${esc(label)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(row => `<tr>${row.map((value, i) => `<td data-label="${esc(columns[i])}">${esc(value === '' ? '—' : value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function reportGroupRows(report) {
+  return report.groups.map(group => [group.name, group.active, group.completed, group.tomorrow]);
+}
+
+function generatedReportView({report, document: doc}) {
+  const period = report.start === report.end ? report.end : `${report.start} – ${report.end}`;
+  return `<div class="bar no-print">
+    <button class="btn" data-act="go" data-view="report">Raporlara dön</button>
+    <button class="btn primary" data-act="print">PDF / Yazdır</button>
+    <button class="btn" data-act="downloadReport">CSV indir</button></div>
+    <article class="report generated-report">
+      <div class="rep-head"><div><h3>${esc(report.title)}</h3><div>${esc(report.customer || '')}</div><time>${esc(period)}</time></div>
+      ${documentMark(doc)}</div>
+      <div class="report-summary">${report.summary.map(item => `<div><b>${item.count}</b><span>${esc(item.name)}</span></div>`).join('')}</div>
+      ${report.groups.length ? `<section class="stack"><h3>İş yükü</h3>
+        ${reportTable([report.group_label, 'Açık iş', 'Tamamlanan', 'Ertesi gün'], reportGroupRows(report))}</section>` : ''}
+      ${report.rows.length ? reportTable(report.columns, report.rows) : '<p>Bu kapsamda iş yok.</p>'}
+    </article>`;
+}
+
+function downloadReport() {
+  const {report, document: doc} = S.generatedReport;
+  const lines = [
+    ['Belge no', doc.number], ['Düzenlenme tarihi', doc.issued_at], ['Rapor', report.title],
+    ['Başlangıç', report.start], ['Bitiş', report.end]
+  ];
+  if (report.customer) lines.push(['Müşteri', report.customer]);
+  if (doc.url) lines.push(['Doğrulama bağlantısı', doc.url]);
+  lines.push([], report.summary.map(item => item.name), report.summary.map(item => item.count));
+  if (report.groups.length) {
+    lines.push([], [report.group_label, 'Açık iş', 'Tamamlanan', 'Ertesi gün']);
+    for (const group of reportGroupRows(report)) lines.push(group);
+  }
+  lines.push([], report.columns);
+  const csvCell = value => {
+    const text = String(value ?? '');
+    const safe = /^[=+@-]/.test(text.trimStart()) || /^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  };
+  const csv = '\ufeff' + [...lines, ...report.rows].map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
+  const filename = `${doc.number}.csv`;
+  if (window.FotoPrint?.saveReportCsv) {
+    window.FotoPrint.saveReportCsv(filename, csv);
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
+  const anchor = Object.assign(document.createElement('a'), {href: url, download: filename});
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function printReportScope() {
+  if (S.generatedReport) return null;
+  let items, options = {kind: 'delivery'};
+  if (S.reports) items = S.reports.map(task).filter(Boolean);
+  else if (S.reportTask) items = [task(S.reportTask)].filter(Boolean);
+  else {
+    items = S.tasks.filter(t => t.project_id === S.repProj);
+    options = {kind: 'customer_preview', project_id: S.repProj};
+  }
+  return {...options, items: items.map(t => ({id: t.id, version: t.version}))};
+}
+
+function deliveryReport(t, mark = '') {
   const p = proj(t.project_id);
   const pictures = [firstOf(t,'before'),lastOf(t,'progress') || lastOf(t,'issue'),lastOf(t,'after')].filter(Boolean);
   const timeline = [[t.created_at,'İş açıldı']];
@@ -1191,7 +1314,7 @@ function deliveryReport(t) {
     <button class="btn primary" data-act="print">PDF / Yazdır</button></div>
     <article class="report delivery-page">
       <div class="rep-head"><div><small>FotoTakip · ${esc(t.no_label)} · v${t.version}</small>
-      <h3>${t.status==='done'?'Servis teslim formu':'Servis durum raporu'}</h3></div><b>${stName(t.status)}</b></div>
+      <h3>${t.status==='done'?'Servis teslim formu':'Servis durum raporu'}</h3></div><b>${stName(t.status)}</b>${mark}</div>
       <h2>${esc(t.title)}</h2>
       <div class="delivery-facts"><div><small>Müşteri</small><b>${esc(p?.client||p?.name)}</b>${esc(p?.address)}</div>
         <div><small>Sorumlu</small><b>${esc(nameOf(t.assignee_id))}</b>Hedef tarih · ${esc(t.due)}</div></div>
@@ -1219,20 +1342,27 @@ function workActions(t) {
 }
 
 function viewReport() {
-  if (S.reports) return '<div class="bar no-print"><button class="btn primary" data-act="print">Seçimi yazdır</button><button class="btn" data-act="go" data-view="board">İşlere dön</button></div>' + S.reports.map(task).filter(Boolean).map(t=>deliveryReport(t).slice(deliveryReport(t).indexOf('<article'))).join('');
-  if (S.reportTask && task(S.reportTask)) return deliveryReport(task(S.reportTask));
+  if (S.generatedReport) return generatedReportView(S.generatedReport);
+  const printed = S.printedDocument;
+  const mark = printed && printed.scope === JSON.stringify(printReportScope()) ? printed.mark : '';
+  if (S.reports) return '<div class="bar no-print"><button class="btn primary" data-act="print">Seçimi yazdır</button><button class="btn" data-act="go" data-view="board">İşlere dön</button></div>' + S.reports.map(task).filter(Boolean).map(t => {
+    const report = deliveryReport(t, mark);
+    return report.slice(report.indexOf('<article'));
+  }).join('');
+  if (S.reportTask && task(S.reportTask)) return deliveryReport(task(S.reportTask), mark);
+  if (S.reportMode !== 'photos') return reportPicker();
   const p = proj(S.repProj);
-  if (!p) return empty('report', 'Rapor için müşteri yok');
+  if (!p) return empty('report', 'Rapor için müşteri yok', '<button class="btn" data-act="go" data-view="report">Raporlara dön</button>');
   const ts = S.tasks.filter(t => t.project_id === p.id);
   const fin = ts.filter(t => t.status === 'done' || t.status === 'review');
   const withPair = fin.filter(t => firstOf(t, 'before') && lastOf(t, 'after'));
   const missing = fin.filter(t => !(firstOf(t, 'before') && lastOf(t, 'after')));
-  return `<div class="bar no-print"><label class="vh" for="rep-proj">Müşteri</label><select id="rep-proj" class="select grow" style="flex:1 1 200px" data-change="repProj">${S.projects.map(x => `<option value="${x.id}"${x.id === p.id ? ' selected' : ''}>${esc(x.client || x.name)}</option>`).join('')}</select>
+  return `<div class="bar no-print"><button class="btn" data-act="go" data-view="report">Raporlara dön</button><label class="vh" for="rep-proj">Müşteri</label><select id="rep-proj" class="select grow" style="flex:1 1 200px" data-change="repProj">${S.projects.map(x => `<option value="${x.id}"${x.id === p.id ? ' selected' : ''}>${esc(x.client || x.name)}</option>`).join('')}</select>
     <button class="btn primary" data-act="print">${ic('download', 's')}PDF</button></div>
   <div class="no-print bar">${ts.map(t=>`<button class="btn" data-act="deliveryPdf" data-id="${t.id}">${esc(t.no_label)} · Tek iş PDF</button>`).join('')}</div>
   <article class="report">
     <div class="rep-head"><div><h3>${esc(p.client || p.name)}</h3><div class="muted">${esc(p.address)}</div></div>
-      <dl class="kv"><dt>Rapor tarihi</dt><dd class="num">${fmtDate(todayStr())} ${new Date().getFullYear()}</dd><dt>Hazırlayan</dt><dd>${esc(S.me.name)}</dd></dl></div>
+      <dl class="kv"><dt>Rapor tarihi</dt><dd class="num">${fmtDate(todayStr())} ${new Date().getFullYear()}</dd><dt>Hazırlayan</dt><dd>${esc(S.me.name)}</dd></dl>${mark}</div>
     <div class="stats"><div><b>${ts.length}</b><span>iş</span></div><div><b>${ts.filter(t => t.status === 'done').length}</b><span>tamamlandı</span></div><div><b>${ts.filter(t => t.status === 'review').length}</b><span>onayda</span></div><div><b>${ts.filter(isLate).length}</b><span>gecikmede</span></div></div>
     ${withPair.length ? withPair.map(t => { const b = S.photos[firstOf(t, 'before').pid], a = S.photos[lastOf(t, 'after').pid];
       return `<section class="pair"><div class="bar"><b class="grow">${esc(t.no_label)} ${esc(t.title)}</b>${stPill(t.status)}</div>
@@ -1257,7 +1387,7 @@ function viewProfile() {
   ${bgPicker()}
   <section class="panel menu">
     ${canDispatch() ? `<button class="mi" data-act="go" data-view="admin">${ic('shield')}<span><b>Yönetim</b></span>${ic('chevron', 's')}</button>` : ''}
-    <button class="mi" data-act="go" data-view="report">${ic('report')}<span><b>Teslim raporu</b></span>${ic('chevron', 's')}</button>
+    <button class="mi" data-act="go" data-view="report">${ic('report')}<span><b>Raporlar</b></span>${ic('chevron', 's')}</button>
     <button class="mi" data-act="qr" data-kind="user" data-id="${S.me.id}">${ic('user')}<span><b>Giriş QR kodum</b><small>Adres ve kullanıcı adı</small></span>${ic('chevron','s')}</button>
     <button class="mi" data-act="sessions">${ic('shield')}<span><b>Açık oturumlar</b><small>Diğer oturumları gör ve kapat</small></span>${ic('chevron','s')}</button>
     <button class="mi" data-act="modal" data-kind="pw">${ic('key')}<span><b>Parola</b></span>${ic('chevron', 's')}</button>
@@ -2379,12 +2509,37 @@ const acts = {
       await patchTask({work:'pause',...data},'Beklemeye alındı');
     }
   },
-  allReports: () => { S.reportTask = null; renderMain(); },
+  allReports: () => { S.reportTask = null; S.reportMode = 'photos'; renderMain(); },
   deliveryPdf: a => {
     const t = task(a.dataset.id);
+    S.generatedReport = null;
+    S.printedDocument = null;
     S.reports=null; S.repProj = t.project_id; S.reportTask = t.id;
     S.open = null; S.view = 'report'; render(); window.scrollTo(0,0);
   },
+  showReportSchedule: async () => {
+    const epoch = authEpoch;
+    try {
+      const data = await api('GET', '/api/reports/schedule');
+      if (epoch !== authEpoch || S.view !== 'report') return;
+      S.reportSchedule = data;
+      renderMain();
+    } catch (e) { fail(e); }
+  },
+  hideReportSchedule: () => { S.reportSchedule = null; renderMain(); },
+  openAutoReport: async a => {
+    const epoch = authEpoch;
+    a.disabled = true;
+    try {
+      const data = await api('POST', `/api/reports/automatic/${encodeURIComponent(a.dataset.id)}`);
+      if (epoch !== authEpoch || S.view !== 'notices') return;
+      S.generatedReport = data;
+      S.open = null; S.view = 'report';
+      render(); window.scrollTo(0, 0);
+    } catch (e) { fail(e); }
+    finally { a.disabled = false; }
+  },
+  downloadReport,
   taskMenu: a => taskMenu(a.dataset.id),
   workToggle: () => { S.workOpen = !S.workOpen; renderMain(); },
   qr: a => shareQr(a.dataset.kind, a.dataset.id),
@@ -2418,7 +2573,7 @@ const acts = {
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },
-  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin') loadAdminTab(); },
+  go: a => { S.view = a.dataset.view; S.reportTask = null; S.reports=null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin') loadAdminTab(); },
   admTab: a => { S.admTab = a.dataset.tab; render(); loadAdminTab(); },
   refreshRatings: loadLowRatings,
   admArch: () => { S.admArch = !S.admArch; render(); },
@@ -2664,11 +2819,33 @@ const acts = {
   camNewHere: () => { const g = S.here; S.view = 'map'; S.mapMode = 'new'; S.mapDetail = false; render(); if (g) { showMe(g, true); setPickPoint(g); } },
   cal: a => { const d = +a.dataset.d; if (d === 0) { const n = new Date(); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } else { const n = new Date(S.cal.y, S.cal.m + d, 1); S.cal = { y: n.getFullYear(), m: n.getMonth() }; } render(); },
   theme: a => { S.theme = a.dataset.theme; store.set('ft-style', S.theme); applyTheme(); render(); api('PATCH', '/api/me', { theme: S.theme }).catch(() => {}); },
-  print: async () => {
-    const images = [...document.querySelectorAll('.report img')];
-    try { await Promise.all(images.map(i => i.decode())); }
-    catch { toast('Görseller yüklenemedi. Bağlantıyı kontrol et.'); return; }
-    if (window.FotoPrint) window.FotoPrint.printReport(); else window.print();
+  print: async a => {
+    const epoch = authEpoch;
+    const scope = printReportScope();
+    const unchanged = () => epoch === authEpoch && S.view === 'report' &&
+      JSON.stringify(printReportScope()) === JSON.stringify(scope);
+    a.disabled = true;
+    try {
+      let doc;
+      if (scope) doc = await api('POST', '/api/documents', scope);
+      if (!unchanged()) return;
+      const articles = [...document.querySelectorAll('.report')];
+      try { await Promise.all(articles.flatMap(article => [...article.querySelectorAll('img')]).map(i => i.decode())); }
+      catch { toast('Görseller yüklenemedi. Bağlantıyı kontrol et.'); return; }
+      if (!unchanged() || !articles.every(article => article.isConnected)) return;
+      if (doc) {
+        const mark = documentMark(doc);
+        S.printedDocument = {scope: JSON.stringify(scope), mark};
+        for (const article of articles) {
+          article.querySelector('.document-mark')?.remove();
+          article.querySelector('.rep-head').insertAdjacentHTML('beforeend', mark);
+        }
+      }
+      if (window.FotoPrint) window.FotoPrint.printReport(); else window.print();
+    } catch (e) {
+      fail(e);
+      if (e.code === 'report_stale') reload().catch(() => {});
+    } finally { a.disabled = false; }
   },
   heroCol: a => { S.quick = S.quick === a.dataset.col ? '' : a.dataset.col; render(); },
   bgPick: a => { const bg = a.dataset.bg; if (bg === 'photo') return; S.me.bg = bg; bgKey = ''; render(); run(() => api('PATCH', '/api/me', { bg }), 'Arka plan değişti'); },
@@ -2723,6 +2900,19 @@ const changes = {
   trashDays: el => { run(() => api('PATCH', '/api/settings', { trash_days: Number(el.value) }), 'Saklama süresi kaydedildi'); },
   autoRule: el => run(() => api('PATCH', '/api/settings', { auto_rule: el.checked }), el.checked ? 'Otomasyon açık' : 'Otomasyon kapalı'),
   repProj: el => { S.repProj = el.value; render(); },
+  reportKind: el => {
+    for (const [selector, show] of [
+      ['[data-report-date]', REPORT_PERIODS.includes(el.value)],
+      ['[data-report-customer]', el.value === 'customer']
+    ]) {
+      const label = el.form.querySelector(selector);
+      label.hidden = !show;
+      const input = label.querySelector('input, select');
+      input.disabled = !show;
+      input.required = show;
+    }
+  },
+  reportFrequency: el => { el.form.querySelector('[data-report-weekday]').hidden = el.value !== 'weekly'; },
   bgFile: el => { const f = el.files[0]; el.value = ''; if (f) run(() => api('POST', '/api/me/background', f), 'Arka plan fotoğrafı yüklendi'); },
   bgRule: el => run(() => api('PATCH', '/api/settings', { [el.dataset.key]: el.checked }), el.checked ? 'Açıldı' : 'Kapatıldı'),
   skIcon: el => { const c = el.closest('form')?.querySelector(`input[name="ms-color"][value="${el.dataset.color}"]`); if (c) c.checked = true; }
@@ -2765,11 +2955,41 @@ const forms = {
     const items = [...form.querySelectorAll('[name=ids]:checked')].map(e=>({id:e.value,version:+e.dataset.version}));
     if (!items.length || items.length>100) { toast('1 ile 100 arasında iş seç.'); return; }
     if (field==='report') {
+      S.generatedReport = null;
+      S.printedDocument = null;
       S.reports = items.map(i=>i.id); S.view='report'; render(); window.scrollTo(0,0); return;
     }
     if (!confirm(items.length+' iş için değişiklik uygulansın mı?')) return;
     const value = field==='archived' ? !S.filters?.archive : d.get('value');
     await run(()=>api('POST','/api/bulk-tasks',{items,field,value}),'Seçilen işler güncellendi');
+  },
+
+  generateReport: async form => {
+    const epoch = authEpoch;
+    const filters = Object.fromEntries(new FormData(form));
+    S.reportFilters = {...S.reportFilters, ...filters};
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    try {
+      const data = await api('POST', '/api/reports', filters);
+      if (epoch !== authEpoch || S.view !== 'report' || !form.isConnected) return;
+      S.generatedReport = data;
+      renderMain(); window.scrollTo(0, 0);
+    } catch (e) { fail(e); }
+    finally { submit.disabled = false; }
+  },
+  reportSchedule: async form => {
+    const data = Object.fromEntries(new FormData(form));
+    const epoch = authEpoch;
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    try {
+      const saved = await api('PATCH', '/api/reports/schedule', {...data, weekday: Number(data.weekday)});
+      if (epoch !== authEpoch) return;
+      S.reportSchedule = saved;
+      toast('Otomatik rapor ayarları kaydedildi');
+    } catch (e) { fail(e); }
+    finally { submit.disabled = false; }
   },
 
   delivery: async form => {

@@ -11,7 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 SCHEMA = """
 CREATE TABLE users (
@@ -311,6 +311,40 @@ MIGRATIONS = {
         SELECT id,sender,title,message,due,require_ack,created_at FROM notices;
     DROP TABLE notices;
     ALTER TABLE notices_new RENAME TO notices
+    """,
+    # 11: doğrulanabilir belgeler ve kişiye özel rapor zamanlaması.
+    11: """
+    CREATE TABLE documents (
+        number TEXT PRIMARY KEY,
+        issued_at TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        job_no INTEGER,
+        title TEXT NOT NULL,
+        customer TEXT NOT NULL,
+        share_id TEXT REFERENCES share_links(id) ON DELETE SET NULL
+    );
+    CREATE UNIQUE INDEX documents_share_content ON documents(share_id, content_hash) WHERE share_id IS NOT NULL;
+    CREATE TABLE document_keys (
+        id INTEGER PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        document_no TEXT NOT NULL REFERENCES documents(number) ON DELETE CASCADE
+    );
+    CREATE INDEX document_keys_by_document ON document_keys(document_no, id DESC);
+    CREATE TABLE report_schedules (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        frequency TEXT NOT NULL CHECK (frequency IN ('off', 'daily', 'weekly')),
+        send_at TEXT NOT NULL,
+        weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6)
+    );
+    CREATE TABLE report_runs (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        run_date TEXT NOT NULL,
+        notice_id TEXT NOT NULL UNIQUE REFERENCES notices(id) ON DELETE CASCADE,
+        document_no TEXT NOT NULL REFERENCES documents(number),
+        report TEXT NOT NULL,
+        PRIMARY KEY (user_id, run_date)
+    )
     """,
 }
 # Tablo yeniden kurulan göçler: yabancı anahtar denetimi göç süresince kapatılır, sonra doğrulanır.

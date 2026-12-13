@@ -39,6 +39,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 #rating-comment { width: 100%; resize: vertical; }
 #rating-save { color: var(--accent); font-weight: 700; }
 .print-only { display: none; }
+#document-mark svg { display: block; width: 110px; height: auto; margin-block: 4px; background: white; }
 @media print {
   :root { color-scheme: light; --bg: white; --surface: white; --ink: black; --muted: #333; --accent: black; --line: #bbb; }
   body, main { padding: 0; margin: 0; max-width: none; }
@@ -51,7 +52,10 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   <p id="message" role="status">İş bilgileri yükleniyor…</p>
   <noscript>Takip bilgilerini görmek için tarayıcınızda JavaScript’i etkinleştirin.</noscript>
   <article id="details" hidden>
-    <p id="teslim-belgesi" class="brand print-only" hidden>FotoTakip · İmzalı teslim belgesi</p>
+    <div id="teslim-belgesi" class="print-only" hidden>
+      <p class="brand">FotoTakip · İmzalı teslim belgesi</p>
+      <div id="document-mark"></div>
+    </div>
     <h1 id="title"></h1>
     <dl class="facts">
       <div><dt>Müşteri / saha</dt><dd id="customer"></dd></div>
@@ -69,6 +73,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
       <p class="photo-error" role="status" hidden>Bazı fotoğraflar yüklenemedi. Sayfayı yenileyin.</p>
     </section>
     <a id="delivery" class="no-print" hidden>Teslim belgesi (PDF / Yazdır)</a>
+    <p id="delivery-message" class="no-print" role="status"></p>
     <form id="rating-form" class="no-print" hidden>
       <h2>İşi değerlendir</h2>
       <div id="rating-fields"></div>
@@ -80,5 +85,6 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     </form>
   </article>
 </main>
+<script src="/vendor/qrcode.js"></script>
 <script src="/takip.js"></script>
 </html>

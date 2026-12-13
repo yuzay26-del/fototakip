@@ -15,7 +15,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import api, auth, db, geo, perms, tunnel
+from . import api, auth, db, geo, perms, reports, tunnel
 
 COOKIE = "ft_session"
 
@@ -380,11 +380,13 @@ class SignatureHandler(Handler):
     def _dispatch(self):
         path = urlsplit(self.path).path
         read = self.command in ("GET", "HEAD") and (
-            path in {"/imza.html", "/imza.js", "/takip.html", "/takip.js"}
+            path in {"/imza.html", "/imza.js", "/takip.html", "/takip.js",
+                     "/dogrula.html", "/dogrula.js", "/vendor/qrcode.js"}
             or path.startswith("/api/takip/foto/")
         )
         if not read and (self.command, path) not in {
-            ("POST", "/api/imza"), ("POST", "/api/takip"), ("POST", "/api/takip/puan")
+            ("POST", "/api/imza"), ("POST", "/api/takip"), ("POST", "/api/takip/puan"),
+            ("POST", "/api/takip/belge"), ("POST", "/api/dogrula")
         }:
             self.send_error(404)
             return
@@ -413,6 +415,8 @@ class FotoTakipServer(ThreadingHTTPServer):
                 con = db.connect(self.cfg.db_path)
                 try:
                     if api.scheduled_jobs(con, date.today().isoformat()):
+                        self.bus.publish({"type": "refresh"})
+                    if reports.scheduled_reports(con):
                         self.bus.publish({"type": "refresh"})
                     if api.purge_trash(self.cfg, con):
                         self.bus.publish({"type": "trash"})

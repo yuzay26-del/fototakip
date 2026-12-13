@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 
-from . import __version__, ai_review, audit, auth, backups, db, geo, images, perms, secrets, signing, tunnel
+from . import __version__, ai_review, audit, auth, backups, db, documents, geo, images, perms, reports, secrets, signing, tunnel
 
 STATUSES = ("open", "progress", "review", "done")
 STATUS_NAMES = {"open": "Açık", "progress": "Devam ediyor", "review": "Onay bekliyor", "done": "Tamamlandı"}
@@ -367,15 +367,19 @@ def notice_targets(con, actor):
 def inbox_notices(con, user, nid=None):
     rows = con.execute("""SELECT n.id, n.sender, n.title, n.message, n.due, n.require_ack, n.created_at,
             r.delivered, r.opened, r.confirmed, COALESCE(u.name, 'Sistem') AS name,
-            u.role, u.active, t.id AS task_id, t.assignee_id, t.created_by, t.deleted_at,
+            u.role, u.active, t.id AS task_id, t.assignee_id, t.created_by, t.deleted_at, run.notice_id AS report_id,
             a.role AS assignee_role, a.lead_id
         FROM recipients r JOIN notices n ON n.id=r.notice_id LEFT JOIN users u ON n.sender=u.id
         LEFT JOIN share_links s ON s.id=n.rating_id LEFT JOIN tasks t ON t.id=s.task_id
         LEFT JOIN users a ON a.id=t.assignee_id
+        LEFT JOIN report_runs run ON run.notice_id=n.id
         WHERE r.user_id=? AND n.due<=? AND (? IS NULL OR n.id=?) ORDER BY n.due DESC""",
         (user["id"], int(time.time()), nid, nid))
     for r in rows:
-        if r["sender"] is not None:
+        if r["report_id"]:
+            if not perms.is_admin(user) or r["sender"] != user["id"]:
+                continue
+        elif r["sender"] is not None:
             if not r["active"] or not perms.can_notify({"role": r["role"], "id": r["sender"]}, user):
                 continue
         else:
@@ -387,6 +391,8 @@ def inbox_notices(con, user, nid=None):
                                       "delivered", "opened", "confirmed", "name", "role", "active")}
         if r["task_id"]:
             item["task_id"] = r["task_id"]
+        if r["report_id"]:
+            item.update(name="Sistem", sender=None, role=None, report_id=r["report_id"])
         yield item
 
 
@@ -399,7 +405,8 @@ def notices(req):
     sent = []
     if req.user["role"] != "field":
         for r in con.execute("""SELECT id,sender,title,message,due,require_ack,created_at
-                              FROM notices WHERE sender=? ORDER BY due DESC""", (uid,)):
+                              FROM notices n WHERE sender=? AND NOT EXISTS
+                              (SELECT 1 FROM report_runs r WHERE r.notice_id=n.id) ORDER BY due DESC""", (uid,)):
             people = [dict(p) for p in con.execute(
                 "SELECT user_id,delivered,opened,confirmed FROM recipients WHERE notice_id=?", (r["id"],))
                 if p["user_id"] in targets]
@@ -433,7 +440,8 @@ def send_notice(req):
 
 
 def remove_pending(req, nid):
-    cur = req.con.execute("DELETE FROM notices WHERE id=? AND sender=? AND due>?",
+    cur = req.con.execute("""DELETE FROM notices WHERE id=? AND sender=? AND due>? AND NOT EXISTS
+        (SELECT 1 FROM report_runs WHERE notice_id=notices.id)""",
                           (nid, req.user["id"], int(time.time())))
     if not cur.rowcount:
         raise ApiError(404, "not_found", "Planlanmış duyuru bulunamadı.")
@@ -2015,7 +2023,7 @@ def revoke_share(req):
     return {"ok": True}
 
 
-def _track_limit(req, photo=False):
+def _track_limit(req, photo=False, channel="track"):
     global _TRACK_MINUTE
     ip = ipaddress.ip_address(req.h.client_address[0])
     # Cloudflared yerel dinleyiciye bağlanır. Ağdan doğrudan gelen başlıklara güvenilmez.
@@ -2025,7 +2033,7 @@ def _track_limit(req, photo=False):
             ip = ipaddress.ip_address(req.h.headers.get("CF-Connecting-IP", ""))
         except ValueError:
             pass
-    key = (ip, photo)
+    key = (ip, photo, channel)
     minute = time.monotonic() // 60
     with _TRACK_LOCK:
         if _TRACK_MINUTE != minute:
@@ -2075,6 +2083,14 @@ def rating_data(row):
     return {**scores, "average": sum(scores.values()) / 4, "comment": row["comment"], "updated_at": row["updated_at"]}
 
 
+def tracking_details(row):
+    result = {"no": wo(row["no"]), "title": row["title"], "client": row["client"], "site": row["site"],
+              "status": STATUS_NAMES[row["status"]], "due": row["due"], "public_note": row["public_note"]}
+    if row["location_name"]:
+        result["location_name"] = row["location_name"]
+    return result
+
+
 @route("POST", "/api/takip", auth_required=False)
 def track_task(req):
     _track_limit(req)
@@ -2098,14 +2114,26 @@ def track_task(req):
         req.con.execute("UPDATE share_links SET views=views+1, last_seen_at=? WHERE id=?", (timestamp, sid))
         done = row["status"] == "done"
         rating = req.con.execute("SELECT * FROM satisfaction WHERE share_id=?", (sid,)).fetchone() if done else None
-    result = {"no": wo(row["no"]), "title": row["title"], "client": row["client"], "site": row["site"],
-            "status": STATUS_NAMES[row["status"]], "due": row["due"], "public_note": row["public_note"],
-            "photos": photos, "delivery_url": "#teslim-belgesi" if done and row["signed"] else None}
+    result = dict(tracking_details(row), photos=photos,
+                  delivery_url="#teslim-belgesi" if done and row["signed"] else None)
     if done:
         result["rating"] = rating_data(rating) if rating else None
-    if row["location_name"]:
-        result["location_name"] = row["location_name"]
     return result
+
+
+@route("POST", "/api/takip/belge", auth_required=False)
+def tracking_document(req):
+    """Aktif bağlantıda aynı içerik için müşteriye açık teslim belgesini yeniden kullanır."""
+    _track_limit(req, channel="tracking_document")
+    req.body(limit=4096)
+    with db.tx(req.con):
+        row = _verified_share(req.con, req.json().get("ticket"), db.now())
+        if row["status"] != "done" or not row["signed"]:
+            raise _track_gone()
+        doc = documents.issue(req.con, {"kind": "tracking", "tasks": [row["task_id"]]},
+                              row["title"], row["client"] or row["site"], row["no"], share_id=row["id"])
+        return {"document": documents.export(req.con, doc, req.tunnel.snapshot()),
+                "details": tracking_details(row)}
 
 
 def notify_low_rating(con, share, rating):
@@ -2285,6 +2313,142 @@ def signature_file(req):
     if not row:
         raise ApiError(404, "not_found", "İmza yok.")
     return req.file(os.path.join(req.cfg.data_dir, "signatures", row["path"]), "image/png")
+
+
+# ---------- belge doğrulama ve raporlar ----------
+
+_DOCUMENT_TICKET = re.compile(r"(BL-[0-9]{4}-[0-9]{6,})\.([A-Za-z0-9_-]{22})")
+
+
+@route("POST", "/api/dogrula", auth_required=False)
+def verify_document(req):
+    """Anahtar doğruysa belgeyi kaynak kayıtlarından yeniden hesaplar."""
+    _track_limit(req, channel="document")
+    req.body(limit=4096)
+    ticket = req.json().get("ticket")
+    match = _DOCUMENT_TICKET.fullmatch(ticket) if isinstance(ticket, str) else None
+    missing = ApiError(404, "not_found", "Belge bulunamadı.")
+    if not match:
+        raise missing
+    number, key = match.groups()
+    with req.con:
+        req.con.execute("BEGIN")
+        row = req.con.execute("""SELECT d.* FROM document_keys k JOIN documents d ON d.number=k.document_no
+            WHERE k.token_hash=? AND k.document_no=?""", (documents.digest(key), number)).fetchone()
+        if not row:
+            raise missing
+        scope = json.loads(row["scope"])
+        current = documents.source(req.con, scope)
+        if row["job_no"] is not None and current["tasks"] == [None]:
+            raise missing
+        unchanged = hmac.compare_digest(row["content_hash"], documents.digest(documents.canonical(current)))
+    return {"status": "Geçerli" if unchanged else "Belge sonradan değişti",
+            "number": row["number"], "job_no": wo(row["job_no"]) if row["job_no"] is not None else None,
+            "title": row["title"], "customer": row["customer"], "issued_at": row["issued_at"]}
+
+
+@route("POST", "/api/documents")
+def issue_print_document(req):
+    """Mevcut teslim ve fotoğraflı müşteri önizlemelerini numaralandırır."""
+    body = req.json()
+    kind, items = body.get("kind"), body.get("items")
+    if (kind not in ("delivery", "customer_preview") or not isinstance(items, list)
+            or not all(isinstance(item, dict) and isinstance(item.get("id"), str)
+                       and type(item.get("version")) is int for item in items)
+            or (kind == "delivery" and not 1 <= len(items) <= 100)):
+        raise ApiError(400, "document_scope", "Rapor için geçerli işler seç.")
+    uid = req.user["id"]
+    with db.tx(req.con):
+        tasks = [get_task(req, item["id"]) for item in items]
+        ids = sorted({t["id"] for t in tasks})
+        stale = ApiError(409, "report_stale", "Rapor verisi değişti. Güncellenen raporu yeniden aç.")
+        if len(tasks) != len(ids) or any(t["version"] != item["version"] for t, item in zip(tasks, items)):
+            raise stale
+        scope = {"kind": kind, "tasks": ids}
+        job_no, title, customer = None, "Toplu teslim raporu", ""
+        if kind == "customer_preview":
+            pid = text_field(body, "project_id", max_len=64)
+            project = visible_project(req, pid)
+            if ids != sorted(t["id"] for t in reports.jobs(req.con, req.user, pid)):
+                raise stale
+            scope["project"] = pid
+            title, customer = "Fotoğraflı müşteri raporu", project["client"] or project["name"]
+        elif len(tasks) == 1:
+            task = tasks[0]
+            project = documents.project_source(req.con, task["project_id"])
+            job_no, title, customer = task["no"], task["title"], project["client"] or project["name"]
+        doc = documents.issue(req.con, scope, title, customer, job_no, uid)
+        return documents.export(req.con, doc, req.tunnel.snapshot())
+
+
+@route("POST", "/api/reports")
+def create_report(req):
+    """Tür ve tarih seçimine göre, yalnızca görünür işlerden rapor düzenler."""
+    body = req.json()
+    kind = text_field(body, "kind", max_len=30)
+    if kind not in reports.TITLES or kind == "automatic":
+        raise ApiError(400, "report_kind", "Geçerli bir rapor türü seç.")
+    period = kind in ("daily", "weekly", "monthly")
+    day = date.fromisoformat(valid_date(body["date"])) if period and "date" in body else date.today()
+    if not 2 <= day.year <= 9998:
+        raise ApiError(400, "bad_date", "Desteklenen bir rapor tarihi seç.")
+    with db.tx(req.con):
+        customer, pid = "", None
+        if kind == "customer":
+            pid = text_field(body, "project_id", max_len=64)
+            project = visible_project(req, pid)
+            customer = project["client"] or project["name"]
+        report, ids = reports.generate(req.con, req.user, kind, day, pid)
+        scope = {"kind": kind, "day": day.isoformat(), "project": pid, "tasks": ids}
+        doc = documents.issue(req.con, scope, report["title"], customer, actor=req.user["id"])
+        return {"report": dict(report, customer=customer),
+                "document": documents.export(req.con, doc, req.tunnel.snapshot())}
+
+
+@route("GET", "/api/reports/schedule")
+def get_report_schedule(req):
+    """Yöneticinin kendi otomatik rapor ayarını okur."""
+    need_manager(req)
+    return reports.schedule(req.con, req.user["id"])
+
+
+@route("PATCH", "/api/reports/schedule")
+def update_report_schedule(req):
+    """Yöneticinin günlük ya da haftalık teslimat saatini kaydeder."""
+    need_manager(req)
+    body = req.json()
+    freq, clock, weekday = (body.get(key) for key in ("frequency", "send_at", "weekday"))
+    if (freq not in ("off", "daily", "weekly") or not isinstance(clock, str)
+            or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock)
+            or type(weekday) is not int or not 0 <= weekday <= 6):
+        raise ApiError(400, "report_schedule", "Geçerli bir sıklık, saat ve gün seç.")
+    uid = req.user["id"]
+    with db.tx(req.con):
+        before = reports.schedule(req.con, uid)
+        after = {"frequency": freq, "send_at": clock, "weekday": weekday}
+        if before != after:
+            req.con.execute("""INSERT INTO report_schedules(user_id,frequency,send_at,weekday) VALUES(?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET frequency=excluded.frequency,
+                    send_at=excluded.send_at,weekday=excluded.weekday""", (uid, freq, clock, weekday))
+            audit.record(req.con, uid, "report_schedule", uid, changes=reports.schedule_changes(before, after))
+    return after
+
+
+@route("POST", r"/api/reports/automatic/(?P<nid>\w+)")
+def open_automatic_report(req):
+    """Yalnızca oturum sahibine gönderilmiş raporun düzenlendiği andaki çıktısını açar."""
+    need_manager(req)
+    with db.tx(req.con):
+        row = req.con.execute("""SELECT d.*,r.report FROM report_runs r JOIN documents d ON d.number=r.document_no
+            WHERE r.user_id=? AND r.notice_id=?""", (req.user["id"], req.match["nid"])).fetchone()
+        missing = ApiError(404, "not_found", "Otomatik rapor bulunamadı.")
+        if not row:
+            raise missing
+        scope = json.loads(row["scope"])
+        visible = {t["id"] for t in reports.jobs(req.con, req.user)}
+        if not visible.issuperset(scope["tasks"]):
+            raise missing
+        return {"report": json.loads(row["report"]), "document": documents.export(req.con, row, req.tunnel.snapshot())}
 
 
 # ---------- yedek ----------

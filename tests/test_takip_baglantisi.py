@@ -211,7 +211,7 @@ class TakipBaglantisiTest(unittest.TestCase):
 
     def test_public_rate_limit(self):
         with mock.patch.object(api, "time", wraps=api.time) as clock:
-            clock.monotonic.return_value = 120
+            clock.monotonic.return_value = 10**9  # gerçek saatle aynı dakikaya düşmesin
             for _ in range(30):
                 self.assertEqual(self.track("bozuk")[0], 410)
             self.assertEqual(self.track("bozuk")[0], 429)

@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "docs" / "proje-haritasi.html"
 SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "web/takip.html", "web/takip.js", "fototakip/geo.py",
+           "fototakip/documents.py", "fototakip/reports.py", "web/dogrula.html", "web/dogrula.js", "android/Main.java",
            "fototakip/images.py", "fototakip/audit.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
            "scripts/install.sh", "scripts/install-termux.sh", "scripts/github-upload.sh", "scripts/backup.sh", "scripts/sifirla.sh",
            ".github/workflows/ci.yml", "tests/test_api.py", "tools/proje-haritasi/uret.py", "tools/proje-haritasi/sablon.html"]
@@ -55,7 +56,7 @@ def extract(R):
                     if not isinstance(base, ast.Name):
                         continue
                     name = '.'.join([base.id, *reversed(parts)])
-                    if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.', 'audit.')): mods.add(name)
+                    if name.startswith(('auth.', 'images.', 'geo.', 'db.', 'ai_review.', 'secrets.', 'tunnel.', 'perms.', 'audit.', 'documents.', 'reports.')): mods.add(name)
                     if name in ('need_manager', 'need_owner', 'need_customers', 'get_task', 'photo_visible', 'visible_users'): mods.add('perms.' + name)
                     if name in ('req.geo.enqueue', 'req.geo.reverse') or name.startswith('req.tunnel.'): mods.add(name)
                     if name == 'req.publish': mods.add('publish')
@@ -136,7 +137,7 @@ def build(R, raw):
      'ui.queue': ('Çevrimdışı kuyruk', 'IndexedDB. Bağlantı yokken fotoğrafları tutar, gelince sırayla yükler.', 'flushQueue'),
      'ui.gallery': ('Galeri', 'Fotoğraflar türe göre süzülür.', 'viewGallery'),
      'ui.map': ('Harita', 'Leaflet + OSM: müşteri ve iş lokasyonu pinleri, mavi nokta, fotoğraf katmanı, haritadan müşteri ekleme.', 'renderMapView'),
-     'ui.report': ('Rapor', 'Önce/sonra çiftleri ve imzalarla müşteri teslim belgesi.', 'viewReport'),
+     'ui.report': ('Rapor', 'Teslim belgesi, iş raporları, PDF/CSV ve otomatik rapor ayarları.', 'viewReport'),
      'ui.profile': ('Profil', 'Kişisel bilgiler, 5 stil seçici, parola, çevrimdışı test modu, çıkış.', 'viewProfile'),
      'ui.admin': ('Yönetim paneli', 'Müşteriler ve lokasyonlar, ekip, yetenekler, düşük memnuniyet puanları ve sistem ayarları.', 'viewAdmin'),
      'ui.sw': ('Service worker', 'sw.js: uygulama kabuğu, son veri ve harita karoları önbelleği.', None),
@@ -149,6 +150,7 @@ def build(R, raw):
     for k, (lab, d, fn) in UI.items():
         N(k, 1, 'ui', lab, d, 'web/sw.js' if k == 'ui.sw' else 'web/app.js', jsline(fn) if k != 'ui.sw' else 1)
     N('ui.track', 1, 'ui', 'Müşteri takip sayfası', 'Süreli bağlantıyla işin müşteriye açık alanları, fotoğraflar, teslim özeti ve değerlendirme.', 'web/takip.html', 1)
+    N('ui.verify', 1, 'ui', 'Belge doğrulama', 'QR anahtarıyla belge kaydını ve iş bilgilerinin değişip değişmediğini doğrular.', 'web/dogrula.html', 1)
 
     # katman 2: API
     def rid(m, p): return 'api.' + m + ' ' + re.sub(r'\(\?P<(\w+)>[^)]*\)', r'{\1}', p)
@@ -173,6 +175,8 @@ def build(R, raw):
      'mod.tunnel': ('tunnel.py', 'Ücretsiz Cloudflare tüneli (hızlı / adlandırılmış) ve Termux DNS ayarı.', 'fototakip/tunnel.py'),
      'mod.perms': ('perms.py', 'Rol hiyerarşisi (sahip › yönetici › ekip lideri › teknisyen) ve izolasyon: kim hangi işi, müşteriyi, kişiyi görür; canlı olay süzgeci.', 'fototakip/perms.py'),
      'mod.audit': ('audit.py', 'İşlem geçmişi: yönetim ve güvenlik işlemlerinde kim, ne zaman, önceki → yeni değer. Gizli değer yazmaz; yalnızca sahip görür.', 'fototakip/audit.py'),
+     'mod.documents': ('documents.py', 'Belge numarası, kanonik içerik özeti ve QR anahtarı.', 'fototakip/documents.py'),
+     'mod.reports': ('reports.py', 'İş görünürlüğüne göre raporlar ve zamanlanmış gelen kutusu özetleri.', 'fototakip/reports.py'),
      'mod.secrets': ('secrets.py', 'OpenAI anahtarı ve tünel token\'ı: 0600 izinli ayrı dosya, istemciye gitmez.', 'fototakip/secrets.py'),
     }
     for k, (lab, d, f) in MOD.items(): N(k, 3, 'module', lab, d, f, 1, loc=loc(f))
@@ -183,6 +187,10 @@ def build(R, raw):
     TDESC['share_links'] = 'Süreli müşteri bağlantıları: token özeti, iptal ve görüntülenmeler'
     TDESC['locations'] = 'Müşterinin şube, bina, blok ve bölümleri ile adres ve koordinatları'
     TDESC['satisfaction'] = 'Takip bağlantısı başına dört puan ve isteğe bağlı müşteri yorumu'
+    TDESC['documents'] = 'Belge numarası, içerik özeti ve varsa müşteri takip bağlantısı'
+    TDESC['document_keys'] = 'Belge başına son 20 QR anahtarının SHA-256 özetleri'
+    TDESC['report_schedules'] = 'Yönetici başına gönderim saati ve sıklığı'
+    TDESC['report_runs'] = 'Yönetici ve gün başına rapor çıktısı ile duyuru bağlantısı'
     for t in raw['tables']:
         ln = next((i for i, l in enumerate(dbpy, 1) if f'CREATE TABLE {t}' in l), None)
         N('tbl.' + t, 4, 'table', t, TDESC.get(t, ''), 'fototakip/db.py', ln)
@@ -211,6 +219,8 @@ def build(R, raw):
            'item': 'ui.board', 'taskRight': 'ui.admin',
            'loadTrash': 'ui.admin', 'loadAudit': 'ui.admin', 'loadCustomerProfile': 'ui.admin', 'trashRestore': 'ui.admin', 'trashPurge': 'ui.admin', 'trashDays': 'ui.admin',
            'loadLowRatings': 'ui.admin', 'loadCustomerLocations': 'ui.admin', 'location': 'ui.admin', 'custLocationDelete': 'ui.admin',
+           'generateReport': 'ui.report', 'reportSchedule': 'ui.report', 'showReportSchedule': 'ui.report',
+           'openAutoReport': 'ui.report', 'print': 'ui.report',
            'shareQr': 'ui.sheet', 'deviceBackup': 'ui.admin', 'lan': 'ui.admin',
            'loadTaskShares': 'ui.sheet', 'createTaskShare': 'ui.sheet', 'revokeTaskShare': 'ui.sheet', 'saveShareNote': 'ui.sheet',
            'moveTask': 'ui.board', 'step': 'ui.sheet', 'showSessions': 'ui.profile', 'revokeSession': 'ui.profile', 'logout': 'ui.profile', 'claim': 'ui.sheet', 'annSave': 'ui.sheet', 'annDel': 'ui.sheet',
@@ -240,6 +250,8 @@ def build(R, raw):
     E('ui.admin', route_by[('GET', '/api/backup')], 'call', 'Yedek indir bağlantısı')
     E('ui.track', route_by[('POST', '/api/takip')], 'call', 'Takip bağlantısı')
     E('ui.track', route_by[('POST', '/api/takip/puan')], 'call', 'Değerlendirmeyi kaydet')
+    E('ui.track', route_by[('POST', '/api/takip/belge')], 'call', 'Teslim belgesini düzenle')
+    E('ui.verify', route_by[('POST', '/api/dogrula')], 'call', 'Belgeyi doğrula')
     E('ui.track', route_by[('GET', '/api/takip/foto/{x}')], 'call', 'Kısa ömürlü fotoğraf adresi')
     E('ui.shell', 'api.events', 'call', 'EventSource')
     E('api.events', 'ui.shell', 'event', 'değişiklik → yeniden yükle')
@@ -263,6 +275,8 @@ def build(R, raw):
         if any(x.startswith('ai_review.') for x in m): E(i, 'mod.ai', 'use', 'gözlem iste')
         if any(x.startswith('secrets.') for x in m): E(i, 'mod.secrets', 'use')
         if any(x.startswith('audit.') for x in m): E(i, 'mod.audit', 'use', 'işlem kaydı')
+        if any(x.startswith('documents.') for x in m): E(i, 'mod.documents', 'use', 'belge kaydı')
+        if any(x.startswith('reports.') for x in m): E(i, 'mod.reports', 'use', 'rapor verisi')
         if any(x.startswith('perms.') for x in m): E(i, 'mod.perms', 'use', 'yetki')
         if any(x.startswith(('tunnel.', 'req.tunnel.')) for x in m): E(i, 'mod.tunnel', 'use')
         if 'geo.distance_m' in m: E(i, 'mod.geo', 'use', 'uzaklık uyarısı')
@@ -283,6 +297,17 @@ def build(R, raw):
     for t in ('photos', 'projects', 'geocode_cache'): E('mod.geo', 'tbl.' + t, 'write')
     E('mod.geo', 'api.events', 'event', 'adres bulundu')
     E('mod.server', 'api.events', 'route')
+    E('mod.server', 'mod.reports', 'use', 'bakım işçisi')
+    E('mod.reports', 'mod.documents', 'use', 'otomatik raporu düzenle')
+    E('mod.reports', 'mod.perms', 'use', 'iş görünürlüğü')
+    for t in ('tasks', 'projects', 'locations', 'activity', 'task_photos', 'photos', 'checklist', 'signatures', 'users'):
+        E('mod.documents', 'tbl.' + t, 'read')
+    for t in ('settings', 'documents', 'document_keys'):
+        E('mod.documents', 'tbl.' + t, 'write')
+    for t in ('tasks', 'projects', 'activity', 'users', 'report_schedules'):
+        E('mod.reports', 'tbl.' + t, 'read')
+    for t in ('report_runs', 'notices', 'recipients'):
+        E('mod.reports', 'tbl.' + t, 'write')
     E('mod.db', 'data.db', 'write', 'bağlantı + göç')
     for t in raw['tables']: E('tbl.' + t, 'data.db', 'contain')
     E('mod.main', 'mod.server', 'use', 'sunucuyu başlatır'); E('mod.main', 'tbl.settings', 'write', 'kurulum kodu (özet)')

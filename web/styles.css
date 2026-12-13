@@ -874,6 +874,35 @@ a.btn.primary { color: var(--accent-ink); }
 .delivery-fields form { padding-block:10px; }
 @media print { .delivery-page + .delivery-page { break-before:page; } }
 
+.notice-message { white-space: pre-line; overflow-wrap: anywhere; }
+.generated-report { min-width: 0; overflow-wrap: anywhere; }
+.document-mark { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.document-mark small { display: block; }
+.document-mark a { display: block; }
+.document-mark svg { display: block; width: 96px; height: auto; background: white; }
+.report-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 8px; }
+.report-summary > div { border: var(--bw) solid var(--line); padding: 8px; border-radius: var(--r-lg); }
+.report-summary b, .report-summary span { display: block; }
+.report-table { min-width: 0; overflow-wrap: anywhere; }
+.report-table table { width: 100%; border-collapse: collapse; }
+.report-table th, .report-table td { border-bottom: 1px solid var(--line); padding: 6px; text-align: start; vertical-align: top; }
+.report-table th { overflow-wrap: normal; }
+.report-table td[data-label="İş no"] { white-space: nowrap; }
+@media screen and (max-width: 767px) {
+  .report-table table, .report-table tbody, .report-table tr { display: block; }
+  .report-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .report-table tr { border: var(--bw) solid var(--line); border-radius: var(--r-lg); padding: 6px; margin-bottom: 8px; }
+  .report-table td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; border: 0; }
+  .report-table td::before { content: attr(data-label); color: var(--muted); font-weight: 600; }
+}
+@media print {
+  .document-mark, .report-table tr { break-inside: avoid; }
+  .report-table { font-size: 8.5pt; }
+  .report-table th, .report-table td { padding: 3px; }
+  .report-table td:is([data-label="Açılış tarihi"], [data-label="Kapanış tarihi"],
+    [data-label="Planlanan teslim"], [data-label="Garanti sonu"]) { white-space: nowrap; }
+}
+
 .modal .session-list { padding: 16px 18px 22px; }
 .session-list > small { color: var(--muted); line-height: 1.5; }
 .session-list .mi { gap: 8px; padding: 12px 0; }

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>FotoTakip · Belge doğrulama</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 16px; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 460px; margin: min(5vh, 36px) auto; padding: clamp(16px, 5vw, 28px); border: 1px solid GrayText; border-radius: 20px; overflow-wrap: anywhere; }
+  h1 { margin-top: 0; font-size: clamp(23px, 5vw, 30px); }
+  dt { color: GrayText; font-size: 14px; }
+  dd { margin: 0 0 12px; font-weight: 600; }
+</style>
+<main>
+  <h1>Belge doğrulama</h1>
+  <p id="status" role="status">Belge doğrulanıyor…</p>
+  <noscript>Belgeyi doğrulamak için JavaScript’i etkinleştirin.</noscript>
+  <dl id="details" hidden></dl>
+</main>
+<script src="/dogrula.js"></script>
+</html>

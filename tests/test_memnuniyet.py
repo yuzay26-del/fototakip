@@ -88,7 +88,7 @@ class MemnuniyetTest(unittest.TestCase):
         for value in (None, "bozuk", ticket, expired, trashed, expired_id + "." + "a" * 32):
             self.assertEqual(self.rate(value, service=False), gone)
         with mock.patch.object(api, "time", wraps=api.time) as clock:
-            clock.monotonic.return_value = 120
+            clock.monotonic.return_value = 10**9  # gerçek saatle aynı dakikaya düşmesin
             for _ in range(29):
                 self.assertEqual(self.guest.call("POST", "/api/takip", {"ticket": "bozuk"})[0], 410)
             self.assertEqual(self.rate(ticket)[0], 410)
@@ -152,8 +152,9 @@ class MemnuniyetMigrationTest(unittest.TestCase):
                     VALUES('bag', ?, 'ozet', '2020-01-01', '2020-02-01', 2)""", (task["id"],))
                 con.execute("INSERT INTO notices VALUES('duyuru',?,'Başlık','Mesaj',1,1,'2020-01-01')", (owner,))
                 con.execute("INSERT INTO recipients VALUES('duyuru',?,'teslim','açıldı','onaylandı')", (field,))
-            db.init(path)
-            db.init(path)
+            with mock.patch.object(db, "SCHEMA_VERSION", 10):
+                db.init(path)
+                db.init(path)
             with closing(db.connect(path)) as con:
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 10)
                 self.assertEqual(tuple(con.execute(

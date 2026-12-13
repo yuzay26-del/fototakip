@@ -9,6 +9,7 @@ import android.webkit.*;
 import android.widget.*;
 import android.provider.MediaStore;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.*;
 
@@ -17,10 +18,12 @@ public class Main extends Activity {
 
  static final String key=UUID.randomUUID().toString();
  static final Uri shot=Uri.parse("content://tr.fototakip.mobile.shot/shot.jpg");
+ static final int SAVE_REPORT_CSV=8;
  WebView web;
  TextView status;
  File data;
  String base, geoOrigin;
+ String pendingReportCsv;
  ValueCallback<Uri[]> files;
  GeolocationPermissions.Callback geo;
  void fail(String msg){runOnUiThread(()->status.setText("FotoTakip açılamadı\n"+msg));}
@@ -74,6 +77,21 @@ public class Main extends Activity {
      android.print.PrintManager manager=(android.print.PrintManager)getSystemService(PRINT_SERVICE);
      manager.print("FotoTakip",web.createPrintDocumentAdapter("FotoTakip"),
        new android.print.PrintAttributes.Builder().setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4).build());
+    });
+   }
+   @JavascriptInterface public void saveReportCsv(String name,String csv){
+    runOnUiThread(()->{
+     if(web.getUrl()==null || !web.getUrl().startsWith(base+"/") || pendingReportCsv!=null
+         || name==null || !name.matches("BL-[0-9]{4}-[0-9]{6,}\\.csv") || csv==null || !csv.startsWith("\uFEFF"))return;
+     pendingReportCsv=csv;
+     try{
+      Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("text/csv").putExtra(Intent.EXTRA_TITLE,name);
+      startActivityForResult(save,SAVE_REPORT_CSV);
+     }catch(ActivityNotFoundException e){
+      pendingReportCsv=null;
+      Toast.makeText(Main.this,"Dosya seçici bulunamadı",Toast.LENGTH_LONG).show();
+     }
     });
    }
   },"FotoPrint");
@@ -280,6 +298,14 @@ public class Main extends Activity {
   }).start();
  }
  protected void onActivityResult(int n,int result,Intent i){
+  if(n==SAVE_REPORT_CSV){
+   String csv=pendingReportCsv;
+   pendingReportCsv=null;
+   Uri dest=i==null?null:i.getData();
+   if(result==RESULT_OK && csv!=null && dest!=null && "content".equals(dest.getScheme()))
+    saveReportCsv(dest,csv);
+   return;
+  }
   if(n==5){
    if(result==RESULT_OK && i!=null && i.getData()!=null && "content".equals(i.getData().getScheme()))
     backupPassword(i.getData());
@@ -301,6 +327,20 @@ public class Main extends Activity {
   }
   list.removeIf(u->u==null||!"content".equals(u.getScheme()));
   files.onReceiveValue(list.isEmpty()?null:list.toArray(new Uri[0]));files=null;
+ }
+ void saveReportCsv(Uri dest,String csv){
+  new Thread(()->{
+   try(OutputStream stream=getContentResolver().openOutputStream(dest)){
+    if(stream==null)throw new IOException();
+    try(Writer writer=new OutputStreamWriter(stream,StandardCharsets.UTF_8)){
+     writer.write(csv);
+    }
+   }catch(IOException|SecurityException e){
+    runOnUiThread(()->Toast.makeText(this,"Rapor kaydedilemedi",Toast.LENGTH_LONG).show());
+    return;
+   }
+   runOnUiThread(()->Toast.makeText(this,"Rapor kaydedildi",Toast.LENGTH_SHORT).show());
+  }).start();
  }
  public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else moveTaskToBack(true);}
 }
