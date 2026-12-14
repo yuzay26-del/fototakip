@@ -1,8 +1,8 @@
 # FotoTakip geliştirme yol haritası
 
-## 2.1.0 uygulama durumu
+## 2.1.1 uygulama durumu
 
-- [x] Türkçe, İngilizce ve Almanca arayüz. FotoTakip tarayıcı dilini algılar. Profil → Dil seçimi cihazda saklanır. Takip, teklif, belge doğrulama ve imza sayfaları ziyaretçinin dilini kullanır.
+- [x] Türkçe, İngilizce, Almanca ve Hollandaca arayüz. FotoTakip tarayıcı dilini algılar. Profil → Dil seçimi cihazda saklanır. Takip, teklif, belge doğrulama ve imza sayfaları ziyaretçinin dilini kullanır.
 
 ## 2.0.0 uygulama durumu
 

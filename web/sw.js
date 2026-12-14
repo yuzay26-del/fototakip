@@ -2,7 +2,7 @@
    Yalnızca güvenli bağlamda (https veya localhost) çalışır. */
 importScripts('/i18n.js');
 
-const VERSION = 'ft-2.1.0';
+const VERSION = 'ft-2.1.1';
 const TILES = 'ft-tiles';
 const TILE_LIMIT = 800; // yaklaşık 15-20 MB
 const DICTIONARIES = Object.keys(I18N.languages).filter(code => code !== 'tr').map(code => `/i18n/${code}.json`);

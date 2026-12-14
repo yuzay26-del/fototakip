@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_failed">FotoTakip kon niet worden geopend\n%s</string>
+    <string name="preparing">FotoTakip starten…</string>
+    <string name="verifying_recovery">Back-up controleren en herstelkopie voorbereiden…</string>
+    <string name="startup_timeout">Het opstarten duurde te lang.</string>
+    <string name="file_picker_missing">Geen app gevonden om een bestand te kiezen</string>
+    <string name="camera_gallery_failed">De camera of galerij kon niet worden geopend</string>
+    <string name="backup_password">Wachtwoord voor de back-up</string>
+    <string name="repeat_password">Herhaal wachtwoord</string>
+    <string name="drive_backup">Versleutelde back-up in Drive</string>
+    <string name="restore_backup">Back-up terugzetten</string>
+    <string name="drive_backup_help">Gebruik minstens 12 tekens. Bewaar het wachtwoord apart. Je hebt het nodig om de back-up te openen. Controleer je account en map in Drive.</string>
+    <string name="restore_help">Gebruik je eigen back-up. Laat het wachtwoord leeg voor een oud ZIP-bestand. Bij het herstarten worden de bestaande gegevens definitief vervangen.</string>
+    <string name="cancel">Annuleren</string>
+    <string name="open_drive">Drive openen</string>
+    <string name="restore">Terugzetten</string>
+    <string name="password_mismatch">Vul in beide velden hetzelfde wachtwoord van minstens 12 tekens in.</string>
+    <string name="backup_preparing">Back-up voorbereiden…</string>
+    <string name="backup_saved">Back-up opgeslagen</string>
+    <string name="backup_failed">De back-up kon niet worden voorbereid. Controleer je sessie en de vrije opslagruimte.</string>
+    <string name="drive_missing">Installeer of activeer de Google Drive-app.</string>
+    <string name="background_title">Op de achtergrond uitvoeren</string>
+    <string name="background_help">Zet batterijoptimalisatie voor FotoTakip uit, zodat je team de server ook met het scherm uit kan bereiken. Controleer op Samsung, Xiaomi en Huawei ook of de app buiten de slaapstand blijft.</string>
+    <string name="allow">Toestaan</string>
+    <string name="battery_settings_help">Kies in de batterij-instellingen ‘Onbeperkt’ voor FotoTakip.</string>
+    <string name="later">Later</string>
+    <string name="server_settings">Serverinstellingen</string>
+    <string name="start_on_boot">Starten bij het opstarten van de telefoon</string>
+    <string name="keep_awake">Processor actief houden met het scherm uit (kost stroom)</string>
+    <string name="save">Opslaan</string>
+    <string name="backup_verifying">Back-up controleren…</string>
+    <string name="backup_verified">Back-up gecontroleerd. Stop de server en open FotoTakip opnieuw. Meld je aan met een account uit de back-up.</string>
+    <string name="stop">Stoppen</string>
+    <string name="import_failed">De import kon niet worden geverifieerd. Controleer het wachtwoord, het bestand, de vrije opslagruimte en je sessie.</string>
+    <string name="report_failed">Het rapport kon niet worden opgeslagen</string>
+    <string name="report_saved">Rapport opgeslagen</string>
+    <string name="server_name">FotoTakip-server</string>
+    <string name="server_running">Draait op de achtergrond</string>
+    <string name="server_stop">Server stoppen</string>
+    <string name="server_failed">De server kon niet worden gestart.</string>
+</resources>

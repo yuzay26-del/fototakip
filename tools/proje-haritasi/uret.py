@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "docs" / "proje-haritasi.html"
 SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "web/takip.html", "web/takip.js", "fototakip/geo.py",
-           "fototakip/commercial.py", "web/teklif.html", "web/teklif.js", "web/i18n.js", "web/i18n/en.json", "web/i18n/de.json",
+           "fototakip/commercial.py", "web/teklif.html", "web/teklif.js", "web/i18n.js", "web/i18n/en.json", "web/i18n/de.json", "web/i18n/nl.json",
            "fototakip/documents.py", "fototakip/reports.py", "web/dogrula.html", "web/dogrula.js", "android/Main.java",
            "fototakip/images.py", "fototakip/audit.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
            "scripts/install.sh", "scripts/install-termux.sh", "scripts/github-upload.sh", "scripts/backup.sh", "scripts/sifirla.sh",
@@ -154,7 +154,7 @@ def build(R, raw):
     N('ui.verify', 1, 'ui', 'Belge doğrulama', 'QR anahtarıyla belge kaydını ve iş bilgilerinin değişip değişmediğini doğrular.', 'web/dogrula.html', 1)
     N('ui.commercial', 1, 'ui', 'Ticari modüller', 'Stok, zimmet, teklif ve tahsilat.', 'web/app.js', 1)
     N('ui.quote', 1, 'ui', 'Müşteri teklif sayfası', 'Süreli teklif bağlantısıyla teklif özeti ve müşteri onayı.', 'web/teklif.html', 1)
-    N('ui.i18n', 1, 'ui', 'Dil desteği', 'Tarayıcı dilini algılar, cihaz tercihini uygular ve İngilizce/Almanca sözlükleri yükler.', 'web/i18n.js', 1)
+    N('ui.i18n', 1, 'ui', 'Dil desteği', 'Tarayıcı dilini algılar, cihaz tercihini uygular ve İngilizce, Almanca ve Hollandaca sözlükleri yükler.', 'web/i18n.js', 1)
 
     # katman 2: API
     def rid(m, p): return 'api.' + m + ' ' + re.sub(r'\(\?P<(\w+)>[^)]*\)', r'{\1}', p)

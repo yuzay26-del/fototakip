@@ -5,6 +5,7 @@ globalThis.I18N = (() => {
     tr: { name: 'Türkçe', locale: 'tr-TR' },
     en: { name: 'English', locale: 'en-GB' },
     de: { name: 'Deutsch', locale: 'de-DE' },
+    nl: { name: 'Nederlands', locale: 'nl-NL' },
   };
   const supported = code => Object.prototype.hasOwnProperty.call(languages, code);
   const date = (value, options = { dateStyle: 'medium' }) =>

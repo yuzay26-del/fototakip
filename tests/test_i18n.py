@@ -25,8 +25,10 @@ class StaticKeys(HTMLParser):
 class TranslationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.dictionaries = {lang: json.loads((ROOT / "web/i18n" / f"{lang}.json").read_text(encoding="utf-8"))
-                            for lang in ("en", "de")}
+        cls.dictionaries = {
+            path.stem: json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted((ROOT / "web/i18n").glob("*.json"))
+        }
 
     def assert_translated(self, keys):
         for lang, dictionary in self.dictionaries.items():
@@ -67,6 +69,19 @@ class TranslationTest(unittest.TestCase):
                     keys.add(message.value)
         self.assertIn("Müşteri bulunamadı.", keys)
         self.assert_translated(keys)
+
+    def test_dictionary_keys(self):
+        source_keys = set(self.dictionaries["en"])
+        for lang, dictionary in self.dictionaries.items():
+            with self.subTest(lang=lang):
+                self.assertEqual(set(dictionary), source_keys)
+
+    def test_dutch_values_differ_from_english(self):
+        english = self.dictionaries["en"]
+        dutch = self.dictionaries["nl"]
+        matches = sum(dutch.get(key, "").strip().casefold() == value.strip().casefold()
+                      for key, value in english.items())
+        self.assertLessEqual(matches * 10, len(english))
 
     def test_placeholders(self):
         for lang, dictionary in self.dictionaries.items():
