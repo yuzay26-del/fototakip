@@ -38,6 +38,13 @@ class ApiError(Exception):
         super().__init__(message)
         self.status, self.code, self.message, self.extra = status, code, message, extra or {}
 
+    @classmethod
+    def formatted(cls, status, code, message_key, /, *, labels=(), **values):
+        display = {key: ", ".join(value) if isinstance(value, list) else value for key, value in values.items()}
+        return cls(status, code, message_key.format(**display), {
+            "message_key": message_key, "message_vars": values, "message_labels": labels,
+        })
+
 
 def route(method: str, pattern: str, auth_required: bool = True):
     def deco(fn):
@@ -87,13 +94,16 @@ def text_field(body: dict, key: str, required=True, max_len=500) -> str:
     v = body.get(key)
     if v is None or (isinstance(v, str) and not v.strip()):
         if required:
-            raise ApiError(400, "missing_field", f"'{key}' alanı gerekli.")
+            raise ApiError.formatted(400, "missing_field", "'{key}' alanı gerekli.",
+                                     key=key)
         return ""
     if not isinstance(v, str):
-        raise ApiError(400, "bad_field", f"'{key}' metin olmalı.")
+        raise ApiError.formatted(400, "bad_field", "'{key}' metin olmalı.",
+                                 key=key)
     v = v.strip()
     if len(v) > max_len:
-        raise ApiError(400, "too_long", f"'{key}' en fazla {max_len} karakter olabilir.")
+        raise ApiError.formatted(400, "too_long", "'{key}' en fazla {n} karakter olabilir.",
+                                 key=key, n=max_len)
     return v
 
 
@@ -178,7 +188,9 @@ def run_automation(con, task_id: str) -> dict:
         "SELECT COUNT(*) FROM checklist WHERE task_id = ? AND require_proof = 1 AND (done = 0 OR proof_photo_id IS NULL)",
         (task_id,)).fetchone()[0]
     if missing:
-        return {"moved": False, "message": f"{missing} zorunlu kontrol maddesi kanıtsız; iş onaya taşınmadı."}
+        key = "{n} zorunlu kontrol maddesi kanıtsız; iş onaya taşınmadı."
+        return {"moved": False, "message": key.format(n=missing),
+                "message_key": key, "message_vars": {"n": missing}}
     if missing_required_photos(con, task_id, t["required_photos"]):
         return {"moved": False, "message": "Şablondaki zorunlu fotoğraflar eksik; iş onaya taşınmadı."}
     con.execute("UPDATE tasks SET status = 'review', hold_reason='', hold_note='', remind_on=NULL, rejected_reason = NULL WHERE id = ?", (task_id,))
@@ -237,8 +249,9 @@ def first_setup(req):
         with db.tx(con):
             db.set_setting(con, "setup_fails", str(fails + 1))
         left = SETUP_MAX_FAILS - fails - 1
-        raise ApiError(403, "bad_setup_code", f"Kurulum kodu hatalı. Kalan deneme: {left}." if left else
-                       "Kurulum kodu hatalı ve artık geçersiz. FotoTakip'i yeniden başlat.")
+        if left:
+            raise ApiError.formatted(403, "bad_setup_code", "Kurulum kodu hatalı. Kalan deneme: {n}.", n=left)
+        raise ApiError(403, "bad_setup_code", "Kurulum kodu hatalı ve artık geçersiz. FotoTakip'i yeniden başlat.")
     name = text_field(body, "name", max_len=80)
     username = text_field(body, "username", max_len=32).lower()
     if not re.fullmatch(r"[a-z0-9._-]{3,32}", username):
@@ -285,7 +298,7 @@ def login(req):
         _FAILS[key] = recent
     if len(recent) >= MAX_FAILS:
         wait = int(LOCK_SECONDS - (now - recent[0])) // 60 + 1
-        raise ApiError(429, "too_many_attempts", f"Çok fazla hatalı deneme. {wait} dakika sonra tekrar dene.")
+        raise ApiError.formatted(429, "too_many_attempts", "Çok fazla hatalı deneme. {n} dakika sonra tekrar dene.", n=wait)
     row = req.con.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
     if not row or not auth.verify_password(password, row["pw_hash"]):
         with _FAIL_LOCK:
@@ -775,7 +788,7 @@ def upload_background(req):
     try:
         images.store_background(data, bg_dir(req.cfg), req.user["id"])
     except images.ImageError as e:
-        raise ApiError(415, e.code, e.message)
+        raise ApiError(415, e.code, e.message, e.extra)
     bg = "photo:" + db.new_id()[:8]
     with db.tx(req.con):
         req.con.execute("UPDATE users SET bg = ? WHERE id = ?", (bg, req.user["id"]))
@@ -1138,10 +1151,11 @@ def delete_project(req):
             "SELECT COUNT(*) - COUNT(deleted_at), COUNT(deleted_at) FROM tasks WHERE project_id = ?",
             (req.match["pid"],)).fetchone()
         if live:
-            raise ApiError(409, "has_tasks", f"Bu müşterinin {live} işi var; silmek yerine arşivle.")
+            raise ApiError.formatted(409, "has_tasks", "Bu müşterinin {n} işi var; silmek yerine arşivle.",
+                                     n=live)
         if trashed:
-            raise ApiError(409, "has_trashed_tasks",
-                           f"Bu müşterinin {trashed} işi çöp kutusunda. Önce çöp kutusunu boşalt ya da arşivle.")
+            raise ApiError.formatted(409, "has_trashed_tasks", "Bu müşterinin {n} işi çöp kutusunda. Önce çöp kutusunu boşalt ya da arşivle.",
+                                     n=trashed)
         p = req.con.execute("SELECT name FROM projects WHERE id = ?", (req.match["pid"],)).fetchone()
         if not p:
             raise ApiError(404, "not_found", "Müşteri bulunamadı.")
@@ -1427,7 +1441,8 @@ def check_closure(con, t):
         if not con.execute("SELECT 1 FROM signatures WHERE task_id=?", (tid,)).fetchone():
             missing.append("müşteri imzası")
     if missing:
-        raise ApiError(409, "incomplete", "Eksik olanlar: " + ", ".join(missing))
+        raise ApiError.formatted(409, "incomplete", "Eksik olanlar: {items}",
+                                 labels=("items",), items=missing)
 
 
 @route("POST", "/api/bulk-tasks")
@@ -1718,7 +1733,8 @@ def claim_task(req):
     with db.tx(req.con):
         t = get_task(req, req.match["tid"])
         if t["assignee_id"]:
-            raise ApiError(409, "already_assigned", f"Bu iş zaten {user_name(req.con, t['assignee_id'])} kişisine atanmış.")
+            raise ApiError.formatted(409, "already_assigned", "Bu iş zaten {name} kişisine atanmış.",
+                                     name=user_name(req.con, t["assignee_id"]))
         req.con.execute("""UPDATE tasks SET assignee_id = ?,
                            status = CASE WHEN status = 'open' THEN 'progress' ELSE status END
                            WHERE id = ?""", (req.user["id"], t["id"]))
@@ -1978,7 +1994,7 @@ def upload_photo(req):
         try:
             meta = images.store(data, os.path.join(req.cfg.data_dir, "photos"), photo_id)
         except images.ImageError as e:
-            raise ApiError(415, e.code, e.message)
+            raise ApiError(415, e.code, e.message, e.extra)
 
     try:
         result = _link_photo(req, q, ptype, digest, existing, meta, device, photo_id)
@@ -2175,7 +2191,8 @@ def update_check(req):
                 raise ApiError(400, "bad_photo", "Kanıt fotoğrafı bu işe ait olmalı.")
         done = bool(body.get("done", c["done"]))
         if done and c["require_proof"] and not proof:
-            raise ApiError(400, "proof_required", f"“{c['text']}” maddesi için kanıt fotoğrafı zorunlu. Önce fotoğraf bağla.")
+            raise ApiError.formatted(400, "proof_required", "“{item}” maddesi için kanıt fotoğrafı zorunlu. Önce fotoğraf bağla.",
+                                     item=c["text"])
         req.con.execute("UPDATE checklist SET done = ?, proof_photo_id = ? WHERE id = ?", (1 if done else 0, proof, c["id"]))
         if "proof_photo_id" in body and proof:
             log(req.con, t["id"], req.user["id"], f"“{c['text']}” maddesine kanıt fotoğrafı bağladı")
@@ -2309,7 +2326,7 @@ def _track_gone():
 
 
 def _active_share(con, sid, now):
-    row = con.execute("""SELECT s.id, s.task_id, s.token_hash, s.expires_at, s.show_photos, t.no, t.title,
+    row = con.execute("""SELECT s.id, s.task_id, s.token_hash, s.expires_at, s.show_photos, t.no, t.title, t.untitled,
                                 t.status, t.due, t.public_note, p.client, p.name AS site,
                                 l.name AS location_name,
                                 EXISTS(SELECT 1 FROM signatures WHERE task_id=t.id) AS signed
@@ -2345,6 +2362,8 @@ def rating_data(row):
 def tracking_details(row):
     result = {"no": wo(row["no"]), "title": row["title"], "client": row["client"], "site": row["site"],
               "status": STATUS_NAMES[row["status"]], "due": row["due"], "public_note": row["public_note"]}
+    if row["untitled"]:
+        result["untitled"] = True
     if row["location_name"]:
         result["location_name"] = row["location_name"]
     return result
@@ -2425,7 +2444,8 @@ def track_rating(req):
             raise ApiError(409, "task_not_done", "İş tamamlandığında değerlendirme yapabilirsin.")
         for key in RATING_FIELDS:
             if type(body.get(key)) is not int or not 1 <= body[key] <= 5:
-                raise ApiError(400, "bad_rating", f"{RATING_LABELS[key]} için 1 ile 5 arasında bir puan seç.")
+                raise ApiError.formatted(400, "bad_rating", "{label} için 1 ile 5 arasında bir puan seç.",
+                                         labels=("label",), label=RATING_LABELS[key])
         comment = body.get("comment", "")
         if not isinstance(comment, str) or len(comment) > 1000 or re.search(r"[\ud800-\udfff]", comment):
             raise ApiError(400, "bad_comment", "Yorum en fazla 1000 karakterlik bir metin olmalı.")
@@ -2519,7 +2539,10 @@ def remote_signature(req):
 
     item, t = validate()
     if body.get("preview") is True:
-        return {"no": wo(t["no"]), "title": t["title"]}
+        result = {"no": wo(t["no"]), "title": t["title"]}
+        if t["untitled"]:
+            result["untitled"] = True
+        return result
     signer = text_field(body, "signer", max_len=80)
     try:
         png = signing.render(body.get("strokes"))
@@ -2757,7 +2780,7 @@ def ai_review_photo(req):
                                         api_key=secrets.get(req.cfg.data_dir, "openai_api_key"),
                                         model=db.setting(con, "ai_model", ai_review.DEFAULT_MODEL))
     except ai_review.ReviewError as e:
-        raise ApiError(502 if "servis" in str(e) or "limit" in str(e) else 400, "ai_error", str(e))
+        raise ApiError(502 if "servis" in str(e) or "limit" in str(e) else 400, "ai_error", str(e), e.extra)
     at = db.now()
     with db.tx(con):
         con.execute("INSERT OR REPLACE INTO ai_reviews(photo_id, model, result, by_id, created_at) VALUES (?,?,?,?,?)",
@@ -2866,7 +2889,8 @@ def update_integrations(req):
         except ValueError as e:
             raise ApiError(400, "dns", str(e))
         except OSError as e:
-            raise ApiError(500, "dns_write", f"DNS dosyası yazılamadı: {e.strerror}")
+            raise ApiError.formatted(500, "dns_write", "DNS dosyası yazılamadı: {reason}",
+                                     reason=e.strerror)
         log_integration([("DNS sunucuları", None, "Güncellendi")])
     req.publish({"type": "settings"})
     return integrations_state(req)
@@ -2878,8 +2902,8 @@ def start_tunnel(con, cfg, tun) -> dict:
         raise ApiError(400, "tunnel_off", "Önce tünel türünü seç.")
     users = demo_password_users(con)
     if users:
-        raise ApiError(409, "demo_passwords", "Örnek hesapların parolası hâlâ demo1234: " + ", ".join(users)
-                       + ". İnternete açmadan önce bu hesapların parolasını değiştir ya da hesapları kullanma.")
+        raise ApiError.formatted(409, "demo_passwords", "Örnek hesapların parolası hâlâ demo1234: {users}. İnternete açmadan önce bu hesapların parolasını değiştir ya da hesapları kullanma.",
+                                 users=users)
     return tun.start(mode, secrets.get(cfg.data_dir, "tunnel_token"), db.setting(con, "tunnel_hostname", ""))
 
 
@@ -2931,13 +2955,15 @@ def need_commercial(con):
 
 def bounded_integer(value, label, maximum, minimum=0):
     if type(value) is not int or not minimum <= value <= maximum:
-        raise ApiError(400, "bad_number", f"{label} için geçerli bir değer gir.")
+        raise ApiError.formatted(400, "bad_number", "{label} için geçerli bir değer gir.",
+                                 labels=("label",), label=label)
     return value
 
 
 def commercial_choice(value, choices, label):
     if value not in choices:
-        raise ApiError(400, "bad_choice", f"{label} için geçerli bir seçenek seç.")
+        raise ApiError.formatted(400, "bad_choice", "{label} için geçerli bir seçenek seç.",
+                                 labels=("label",), label=label)
     return value
 
 

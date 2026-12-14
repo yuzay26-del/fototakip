@@ -2,7 +2,7 @@
 
 Saha teknisyenleri için fotoğraf tabanlı iş takibi. Her iş bir fotoğrafla açılır ("önce") ve bir fotoğrafla kapanır ("sonra"). Yönetici iki fotoğrafı karşılaştırır, onaylar ya da gerekçe yazarak geri gönderir.
 
-**Durum: v2.0.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+**Durum: v2.1.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
 
 2.0.0 ile sahip Yönetim → Sistem'den ticari modülleri açabilir. Stok ve personel zimmeti izlenebilir, müşterinin süreli bağlantıyla onayladığı teklif işe çevrilebilir ve alacaklarla ödemeler kaydedilebilir. Ödeme kayıtları elle girilir.
 
@@ -203,6 +203,10 @@ Betik şunları kontrol eder:
 2. Bu sürüm zaten yüklü mü? Yüklüyse hiçbir şey yapmaz.
 3. GitHub'da burada olmayan commit var mı? Varsa üzerine yazmaz, durur.
 4. Yüklemeden sonra GitHub'daki sürüm yereldekiyle aynı mı?
+
+## Dil
+
+FotoTakip, tarayıcı tercihlerinde desteklenen ilk dili seçer: Türkçe, English veya Deutsch. Diğer dillerde İngilizce açılır. Profil → Dil bölümünden seçim yapabilir veya **Sistem** ile otomatik algılamaya dönebilirsiniz. Tercih bu tarayıcıda saklanır. Müşteri bağlantıları ziyaretçinin tarayıcı dilini kullanır.
 
 ## Geliştirme
 

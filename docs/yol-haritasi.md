@@ -1,5 +1,9 @@
 # FotoTakip geliştirme yol haritası
 
+## 2.1.0 uygulama durumu
+
+- [x] Türkçe, İngilizce ve Almanca arayüz. FotoTakip tarayıcı dilini algılar. Profil → Dil seçimi cihazda saklanır. Takip, teklif, belge doğrulama ve imza sayfaları ziyaretçinin dilini kullanır.
+
 ## 2.0.0 uygulama durumu
 
 - **59** Yönetim → Sistem'de sahibin açtığı ticari modüller varsayılan olarak kapalıdır. Yöneticiler kart, merkez depo, zimmet, hareket ve QR etiketi işlemlerini yapar. Lider ve teknisyen kendi zimmetinden görebildiği işe malzeme kaydeder. İş maliyeti yöneticilere gösterilir. Toplam stok kritik seviyenin altına indiğinde yöneticiler bildirim alır. Kamera ile tarama kapsam dışıdır.

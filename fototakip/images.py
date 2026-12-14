@@ -28,10 +28,11 @@ except Exception:  # pragma: no cover - Pillow'suz kurulum
 
 
 class ImageError(Exception):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
+    def __init__(self, code: str, message: str, **values):
+        self.message = message.format(**values) if values else message
+        super().__init__(self.message)
         self.code = code
-        self.message = message
+        self.extra = {"message_key": message, "message_vars": values} if values else {}
 
 
 def sniff(data: bytes) -> str | None:
@@ -293,7 +294,7 @@ def store(data: bytes, photos_dir: str, photo_id: str) -> dict:
             elif im.mode != "RGB":
                 im = im.convert("RGB")
         except Exception as exc:  # bozuk dosya, piksel bombası
-            raise ImageError("bad_image", f"Fotoğraf açılamadı: {exc.__class__.__name__}") from exc
+            raise ImageError("bad_image", "Fotoğraf açılamadı: {reason}", reason=type(exc).__name__) from exc
         full = im.copy()
         full.thumbnail((FULL_EDGE, FULL_EDGE))
         thumb = im.copy()
@@ -337,7 +338,7 @@ def store_background(data: bytes, bg_dir: str, user_id: str) -> str:
             out = io.BytesIO()
             im.save(out, "JPEG", quality=80, optimize=True)
         except Exception as exc:
-            raise ImageError("bad_image", f"Fotoğraf açılamadı: {exc.__class__.__name__}") from exc
+            raise ImageError("bad_image", "Fotoğraf açılamadı: {reason}", reason=type(exc).__name__) from exc
         data, ext = out.getvalue(), "jpg"
     else:
         ext = {"jpeg": "jpg", "png": "png", "webp": "webp"}[kind]

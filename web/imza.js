@@ -1,4 +1,6 @@
+(async () => {
 'use strict';
+await I18N.load();
 const ticket = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 const form = document.querySelector('form'), pad = form.querySelector('canvas');
@@ -36,13 +38,13 @@ async function send(body) {
   const response = await fetch('/api/imza', { method: 'POST', credentials: 'omit',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ticket, ...body}) });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error.message);
+  if (!response.ok) throw new Error(I18N.error(result.error, I18N.t("Sunucu yanıtı alınamadı. Tekrar deneyin.")));
   return result;
 }
 send({preview: true}).then(data => {
-  title.textContent = data.no + ' · ' + data.title;
+  title.textContent = data.no + ' · ' + I18N.jobTitle(data.title, data.untitled);
   form.hidden = false;
-}).catch(e => { title.textContent = 'İmza isteği açılamadı'; note.textContent = e.message; });
+}).catch(e => { title.textContent = I18N.t("İmza isteği açılamadı"); note.textContent = e.message; });
 form.onsubmit = async e => {
   e.preventDefault();
   const button = form.querySelector('[type=submit]');
@@ -50,7 +52,9 @@ form.onsubmit = async e => {
   try {
     await send({signer: form.querySelector('input').value.trim(), strokes});
     form.hidden = true;
-    note.textContent = 'İmzanız kaydedildi. Bu sayfayı kapatabilirsiniz.';
+    note.textContent = I18N.t("İmzanız kaydedildi. Bu sayfayı kapatabilirsiniz.");
   } catch (err) { note.textContent = err.message; }
   finally { button.disabled = false; }
 };
+
+})();

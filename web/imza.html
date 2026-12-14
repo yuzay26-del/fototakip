@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>FotoTakip · Teslim imzası</title>
+<title data-i18n="FotoTakip · Teslim imzası">FotoTakip · Teslim imzası</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff5f8;color:#142833;font:16px/1.5 system-ui}
 main{width:min(100%,620px);margin:5vh auto;padding:24px;background:white;border-radius:20px}
@@ -13,16 +13,17 @@ footer{display:flex;gap:12px}button{color:inherit;background:white}button[type=s
 button:disabled{opacity:.55}p{color:#425b68}
 </style>
 <main>
-<b>FotoTakip · Teslim imzası</b>
-<h1 id="title">İş kontrol ediliyor…</h1>
+<b data-i18n="FotoTakip · Teslim imzası">FotoTakip · Teslim imzası</b>
+<h1 id="title" data-i18n="İş kontrol ediliyor…">İş kontrol ediliyor…</h1>
 <form hidden>
-<label>Adınız ve soyadınız<input required maxlength="80" autocomplete="name"></label>
-İmzanızı aşağıya çizin
-<canvas width="800" height="240" aria-label="İmzanız"></canvas>
-<label><input style="width:auto" type="checkbox" required> Bu iş için imzamın kaydedilmesini onaylıyorum.</label>
-<footer><button type="button">Temizle</button><button type="submit">İmzayı gönder</button></footer>
+<label><span data-i18n="Adınız ve soyadınız">Adınız ve soyadınız</span><input required maxlength="80" autocomplete="name"></label>
+<span data-i18n="İmzanızı aşağıya çizin">İmzanızı aşağıya çizin</span>
+<canvas width="800" height="240" aria-label="İmzanız" data-i18n-aria="İmzanız"></canvas>
+<label><input style="width:auto" type="checkbox" required> <span data-i18n="Bu iş için imzamın kaydedilmesini onaylıyorum.">Bu iş için imzamın kaydedilmesini onaylıyorum.</span></label>
+<footer><button type="button" data-i18n="Temizle">Temizle</button><button type="submit" data-i18n="İmzayı gönder">İmzayı gönder</button></footer>
 </form>
 <p role="status"></p>
 </main>
+<script src="/i18n.js"></script>
 <script src="/imza.js"></script>
 </html>

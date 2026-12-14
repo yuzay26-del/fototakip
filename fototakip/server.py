@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import queue
+import re
 import shutil
 import threading
 import traceback
@@ -98,7 +99,8 @@ class Request:
             if length < 0:
                 raise api.ApiError(400, "bad_length", "Content-Length geçersiz.")
             if length > limit:
-                raise api.ApiError(413, "too_large", f"Dosya çok büyük. Sınır {limit // (1024 * 1024)} MB.")
+                raise api.ApiError.formatted(413, "too_large", "Dosya çok büyük. Sınır {n} MB.",
+                                             n=limit // (1024 * 1024))
             self._body = self.h.rfile.read(length) if length else b""
             self.h._consumed = True
         return self._body
@@ -383,7 +385,8 @@ class SignatureHandler(Handler):
         path = urlsplit(self.path).path
         read = self.command in ("GET", "HEAD") and (
             path in {"/imza.html", "/imza.js", "/takip.html", "/takip.js",
-                     "/dogrula.html", "/dogrula.js", "/teklif.html", "/teklif.js", "/vendor/qrcode.js"}
+                     "/dogrula.html", "/dogrula.js", "/teklif.html", "/teklif.js", "/vendor/qrcode.js", "/i18n.js"}
+            or re.fullmatch(r"/i18n/[a-z]{2,3}\.json", path)
             or path.startswith("/api/takip/foto/")
         )
         if not read and (self.command, path) not in {

@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "docs" / "proje-haritasi.html"
 SOURCES = ["fototakip/api.py", "fototakip/db.py", "web/app.js", "web/sw.js", "web/takip.html", "web/takip.js", "fototakip/geo.py",
-           "fototakip/commercial.py", "web/teklif.html", "web/teklif.js",
+           "fototakip/commercial.py", "web/teklif.html", "web/teklif.js", "web/i18n.js", "web/i18n/en.json", "web/i18n/de.json",
            "fototakip/documents.py", "fototakip/reports.py", "web/dogrula.html", "web/dogrula.js", "android/Main.java",
            "fototakip/images.py", "fototakip/audit.py", "fototakip/auth.py", "fototakip/perms.py", "fototakip/server.py", "fototakip/__main__.py",
            "scripts/install.sh", "scripts/install-termux.sh", "scripts/github-upload.sh", "scripts/backup.sh", "scripts/sifirla.sh",
@@ -139,7 +139,7 @@ def build(R, raw):
      'ui.gallery': ('Galeri', 'Fotoğraflar türe göre süzülür.', 'viewGallery'),
      'ui.map': ('Harita', 'Leaflet + OSM: müşteri ve iş lokasyonu pinleri, mavi nokta, fotoğraf katmanı, haritadan müşteri ekleme.', 'renderMapView'),
      'ui.report': ('Rapor', 'Teslim belgesi, iş raporları, PDF/CSV ve otomatik rapor ayarları.', 'viewReport'),
-     'ui.profile': ('Profil', 'Kişisel bilgiler, 5 stil seçici, parola, çevrimdışı test modu, çıkış.', 'viewProfile'),
+     'ui.profile': ('Profil', 'Kişisel bilgiler, cihazda saklanan dil seçimi, 5 stil, parola, çevrimdışı test modu, çıkış.', 'viewProfile'),
      'ui.admin': ('Yönetim paneli', 'Müşteriler ve lokasyonlar, ekip, yetenekler, düşük memnuniyet puanları ve sistem ayarları.', 'viewAdmin'),
      'ui.sw': ('Service worker', 'sw.js: uygulama kabuğu, son veri ve harita karoları önbelleği.', None),
     }
@@ -154,6 +154,7 @@ def build(R, raw):
     N('ui.verify', 1, 'ui', 'Belge doğrulama', 'QR anahtarıyla belge kaydını ve iş bilgilerinin değişip değişmediğini doğrular.', 'web/dogrula.html', 1)
     N('ui.commercial', 1, 'ui', 'Ticari modüller', 'Stok, zimmet, teklif ve tahsilat.', 'web/app.js', 1)
     N('ui.quote', 1, 'ui', 'Müşteri teklif sayfası', 'Süreli teklif bağlantısıyla teklif özeti ve müşteri onayı.', 'web/teklif.html', 1)
+    N('ui.i18n', 1, 'ui', 'Dil desteği', 'Tarayıcı dilini algılar, cihaz tercihini uygular ve İngilizce/Almanca sözlükleri yükler.', 'web/i18n.js', 1)
 
     # katman 2: API
     def rid(m, p): return 'api.' + m + ' ' + re.sub(r'\(\?P<(\w+)>[^)]*\)', r'{\1}', p)
@@ -269,6 +270,8 @@ def build(R, raw):
     E('ui.shell', 'api.events', 'call', 'EventSource')
     E('api.events', 'ui.shell', 'event', 'değişiklik → yeniden yükle')
     E('ui.camera', 'ui.queue', 'call', 'çevrimdışıyken')
+    for ui in ('ui.shell', 'ui.profile', 'ui.track', 'ui.verify', 'ui.quote'):
+        E(ui, 'ui.i18n', 'call', 'dil ve çeviri')
     E('ui.sw', f_files, 'call', 'önbellek'); E('ui.sw', route_by[('GET', '/api/bootstrap')], 'call', 'son veri önbelleği')
     # API → tablolar, modüller
     for r in raw['routes']:

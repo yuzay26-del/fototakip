@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-<title>FotoTakip · İş takibi</title>
+<title data-i18n="FotoTakip · İş takibi">FotoTakip · İş takibi</title>
 <style>
 :root {
   color-scheme: light dark; --bg: #eff5f8; --surface: #fff; --ink: #142833;
@@ -48,43 +48,44 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 }
 </style>
 <main>
-  <div class="brand no-print">FotoTakip · İş takibi</div>
-  <p id="message" role="status">İş bilgileri yükleniyor…</p>
+  <div class="brand no-print" data-i18n="FotoTakip · İş takibi">FotoTakip · İş takibi</div>
+  <p id="message" role="status" data-i18n="İş bilgileri yükleniyor…">İş bilgileri yükleniyor…</p>
   <noscript>Takip bilgilerini görmek için tarayıcınızda JavaScript’i etkinleştirin.</noscript>
   <article id="details" hidden>
     <div id="teslim-belgesi" class="print-only" hidden>
-      <p class="brand">FotoTakip · İmzalı teslim belgesi</p>
+      <p class="brand" data-i18n="FotoTakip · İmzalı teslim belgesi">FotoTakip · İmzalı teslim belgesi</p>
       <div id="document-mark"></div>
     </div>
     <h1 id="title"></h1>
     <dl class="facts">
-      <div><dt>Müşteri / saha</dt><dd id="customer"></dd></div>
-      <div id="location" hidden><dt>Lokasyon</dt><dd id="location-name"></dd></div>
-      <div><dt>Durum</dt><dd id="status" class="status"></dd></div>
-      <div><dt>Planlanan teslim</dt><dd id="due"></dd></div>
+      <div><dt data-i18n="Müşteri / saha">Müşteri / saha</dt><dd id="customer"></dd></div>
+      <div id="location" hidden><dt data-i18n="Lokasyon">Lokasyon</dt><dd id="location-name"></dd></div>
+      <div><dt data-i18n="Durum">Durum</dt><dd id="status" class="status"></dd></div>
+      <div><dt data-i18n="Planlanan teslim">Planlanan teslim</dt><dd id="due"></dd></div>
     </dl>
     <section id="note" hidden>
-      <h2>Müşteriye açık açıklama</h2>
+      <h2 data-i18n="Müşteriye açık açıklama">Müşteriye açık açıklama</h2>
       <p id="public-note"></p>
     </section>
     <section id="gallery" class="no-print" hidden>
-      <h2>Fotoğraflar</h2>
+      <h2 data-i18n="Fotoğraflar">Fotoğraflar</h2>
       <div class="photos"></div>
-      <p class="photo-error" role="status" hidden>Bazı fotoğraflar yüklenemedi. Sayfayı yenileyin.</p>
+      <p class="photo-error" role="status" hidden data-i18n="Bazı fotoğraflar yüklenemedi. Sayfayı yenileyin.">Bazı fotoğraflar yüklenemedi. Sayfayı yenileyin.</p>
     </section>
-    <a id="delivery" class="no-print" hidden>Teslim belgesi (PDF / Yazdır)</a>
+    <a id="delivery" class="no-print" hidden data-i18n="Teslim belgesi (PDF / Yazdır)">Teslim belgesi (PDF / Yazdır)</a>
     <p id="delivery-message" class="no-print" role="status"></p>
     <form id="rating-form" class="no-print" hidden>
-      <h2>İşi değerlendir</h2>
+      <h2 data-i18n="İşi değerlendir">İşi değerlendir</h2>
       <div id="rating-fields"></div>
-      <label for="rating-comment">Yorum (isteğe bağlı)
+      <label for="rating-comment"><span data-i18n="Yorum (isteğe bağlı)">Yorum (isteğe bağlı)</span>
         <textarea id="rating-comment" name="comment" rows="3" maxlength="1000"></textarea>
       </label>
-      <button id="rating-save" type="submit">Puanı gönder</button>
+      <button id="rating-save" type="submit" data-i18n="Puanı gönder">Puanı gönder</button>
       <p id="rating-message" role="status"></p>
     </form>
   </article>
 </main>
+<script src="/i18n.js"></script>
 <script src="/vendor/qrcode.js"></script>
 <script src="/takip.js"></script>
 </html>

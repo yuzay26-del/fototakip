@@ -39,6 +39,9 @@ PROMPT = (
 class ReviewError(RuntimeError):
     """Safe, user-displayable AI review error."""
 
+    def __init__(self, message, **values):
+        super().__init__(message.format(**values) if values else message)
+        self.extra = {"message_key": message, "message_vars": values} if values else {}
 
 def _text_list(value, limit: int, size: int) -> list[str]:
     if isinstance(value, str):
@@ -127,7 +130,7 @@ def review_photo(path: str | Path, mime: str, context: str = "", *, api_key: str
             raise ReviewError("AI API anahtarı geçersiz veya yetkisiz.") from exc
         if exc.code == 429:
             raise ReviewError("AI kullanım limiti aşıldı; daha sonra tekrar deneyin.") from exc
-        raise ReviewError(f"AI servisi yanıt vermedi (HTTP {exc.code}).") from exc
+        raise ReviewError("AI servisi yanıt vermedi (HTTP {status}).", status=exc.code) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ReviewError("AI servisine bağlanılamadı veya zaman aşımı oldu.") from exc
     except ValueError as exc:

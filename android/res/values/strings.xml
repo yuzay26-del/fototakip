@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_failed">FotoTakip açılamadı\n%s</string>
+    <string name="preparing">FotoTakip hazırlanıyor…</string>
+    <string name="verifying_recovery">Yedek doğrulanıyor ve kurtarma kopyası hazırlanıyor…</string>
+    <string name="startup_timeout">Başlatma zaman aşımına uğradı.</string>
+    <string name="file_picker_missing">Dosya seçici bulunamadı</string>
+    <string name="camera_gallery_failed">Kamera veya galeri açılamadı</string>
+    <string name="backup_password">Yedek parolası</string>
+    <string name="repeat_password">Parolayı tekrar yazın</string>
+    <string name="drive_backup">Şifreli Drive yedeği</string>
+    <string name="restore_backup">Yedeği geri yükle</string>
+    <string name="drive_backup_help">En az 12 karakter seçin. Parolayı ayrı saklayın. Unutursanız yedek açılamaz. Drive ekranında hesabı ve klasörü kontrol edin.</string>
+    <string name="restore_help">Yalnızca kendi yedeğinizi kullanın. Eski ZIP için parola alanını boş bırakın. Yeniden başlatınca mevcut kayıtlar kalıcı olarak değiştirilecek.</string>
+    <string name="cancel">Vazgeç</string>
+    <string name="open_drive">Drive’ı aç</string>
+    <string name="restore">Geri yükle</string>
+    <string name="password_mismatch">En az 12 karakter ve iki alanda aynı parola gerekli.</string>
+    <string name="backup_preparing">Yedek hazırlanıyor…</string>
+    <string name="backup_saved">Yedek kaydedildi</string>
+    <string name="backup_failed">Yedek hazırlanamadı. Oturumu ve boş alanı kontrol edin.</string>
+    <string name="drive_missing">Google Drive uygulamasını yükleyin veya etkinleştirin.</string>
+    <string name="background_title">Arka planda çalışma</string>
+    <string name="background_help">Ekran kapalıyken ekibin sunucuya ulaşabilmesi için FotoTakip pil optimizasyonundan muaf tutulmalı. Samsung, Xiaomi ve Huawei\'de ayrıca pil ayarlarından uygulamanın \"uyku moduna\" alınmadığını kontrol edin.</string>
+    <string name="allow">İzin ver</string>
+    <string name="battery_settings_help">Pil ayarlarından FotoTakip\'i \"Kısıtlanmamış\" yapın.</string>
+    <string name="later">Sonra</string>
+    <string name="server_settings">Sunucu ayarları</string>
+    <string name="start_on_boot">Telefon açılınca başlat</string>
+    <string name="keep_awake">Ekran kapalıyken işlemciyi uyanık tut (pil tüketir)</string>
+    <string name="save">Kaydet</string>
+    <string name="backup_verifying">Yedek doğrulanıyor…</string>
+    <string name="backup_verified">Yedek doğrulandı. Sunucuyu durdurup FotoTakip’i yeniden açın. Yedekteki hesapla giriş yapın.</string>
+    <string name="stop">Durdur</string>
+    <string name="import_failed">İçe aktarma doğrulanamadı. Parolayı, dosyayı, boş alanı ve oturumu kontrol edin.</string>
+    <string name="report_failed">Rapor kaydedilemedi</string>
+    <string name="report_saved">Rapor kaydedildi</string>
+    <string name="server_name">FotoTakip sunucusu</string>
+    <string name="server_running">Arka planda çalışıyor</string>
+    <string name="server_stop">Sunucuyu durdur</string>
+    <string name="server_failed">Sunucu başlatılamadı.</string>
+</resources>

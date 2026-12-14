@@ -1,9 +1,12 @@
 /* FotoTakip service worker: uygulama kabuğunu ve son verileri önbellekte tutar.
    Yalnızca güvenli bağlamda (https veya localhost) çalışır. */
-const VERSION = 'ft-2.0.0';
+importScripts('/i18n.js');
+
+const VERSION = 'ft-2.1.0';
 const TILES = 'ft-tiles';
 const TILE_LIMIT = 800; // yaklaşık 15-20 MB
-const SHELL = ['/', '/app.js', '/vendor/qrcode.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/palettes.json', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
+const DICTIONARIES = Object.keys(I18N.languages).filter(code => code !== 'tr').map(code => `/i18n/${code}.json`);
+const SHELL = ['/', '/app.js', '/i18n.js', ...DICTIONARIES, '/vendor/qrcode.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/palettes.json', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

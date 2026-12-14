@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<title>FotoTakip · Teklif</title>
+<title data-i18n="FotoTakip · Teklif">FotoTakip · Teklif</title>
 <style>
 :root { color-scheme: light dark; --bg: #eff5f8; --surface: #fff; --ink: #142833; --muted: #425b68; --line: #c5d5de; --accent: #096789; }
 @media (prefers-color-scheme: dark) {
@@ -32,30 +32,31 @@ form button { color: var(--accent); font-weight: 700; justify-self: start; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 </style>
 <main>
-  <div class="brand">FotoTakip · Teklif</div>
-  <p id="message" role="status">Teklif yükleniyor…</p>
+  <div class="brand" data-i18n="FotoTakip · Teklif">FotoTakip · Teklif</div>
+  <p id="message" role="status" data-i18n="Teklif yükleniyor…">Teklif yükleniyor…</p>
   <noscript>Teklifi görmek için tarayıcınızda JavaScript’i etkinleştirin.</noscript>
   <article id="details" hidden>
     <h1 id="title"></h1>
     <dl class="facts">
-      <div><dt>Müşteri</dt><dd id="customer"></dd></div>
-      <div><dt>Son geçerlilik tarihi</dt><dd id="valid-until"></dd></div>
+      <div><dt data-i18n="Müşteri">Müşteri</dt><dd id="customer"></dd></div>
+      <div><dt data-i18n="Son geçerlilik tarihi">Son geçerlilik tarihi</dt><dd id="valid-until"></dd></div>
     </dl>
-    <ul id="lines" aria-label="Teklif kalemleri"></ul>
+    <ul id="lines" aria-label="Teklif kalemleri" data-i18n-aria="Teklif kalemleri"></ul>
     <dl class="facts">
-      <div><dt>Ara toplam</dt><dd id="subtotal"></dd></div>
-      <div><dt>İndirim</dt><dd id="discount"></dd></div>
-      <div><dt>KDV</dt><dd id="vat"></dd></div>
-      <div><dt>Genel toplam</dt><dd id="total"></dd></div>
+      <div><dt data-i18n="Ara toplam">Ara toplam</dt><dd id="subtotal"></dd></div>
+      <div><dt data-i18n="İndirim">İndirim</dt><dd id="discount"></dd></div>
+      <div><dt data-i18n="KDV">KDV</dt><dd id="vat"></dd></div>
+      <div><dt data-i18n="Genel toplam">Genel toplam</dt><dd id="total"></dd></div>
     </dl>
-    <p id="approved" class="brand" role="status" hidden>Teklif onaylandı.</p>
+    <p id="approved" class="brand" role="status" hidden data-i18n="Teklif onaylandı.">Teklif onaylandı.</p>
     <form id="approve" hidden>
-      <label>Adınız ve soyadınız<input type="text" name="name" required maxlength="120" autocomplete="name"></label>
-      <label class="consent"><input type="checkbox" name="consent" required> Onaylıyorum</label>
-      <button type="submit">Onayı gönder</button>
+      <label><span data-i18n="Adınız ve soyadınız">Adınız ve soyadınız</span><input type="text" name="name" required maxlength="120" autocomplete="name"></label>
+      <label class="consent"><input type="checkbox" name="consent" required> <span data-i18n="Onaylıyorum">Onaylıyorum</span></label>
+      <button type="submit" data-i18n="Onayı gönder">Onayı gönder</button>
       <p id="approval-message" role="status"></p>
     </form>
   </article>
 </main>
+<script src="/i18n.js"></script>
 <script src="/teklif.js"></script>
 </html>

@@ -26,13 +26,13 @@ public final class ServerService extends Service {
   super.onCreate();
   data=new File(getFilesDir(),"records");
   NotificationManager nm=getSystemService(NotificationManager.class);
-  nm.createNotificationChannel(new NotificationChannel("server","FotoTakip sunucusu",NotificationManager.IMPORTANCE_LOW));
+  nm.createNotificationChannel(new NotificationChannel("server",getString(R.string.server_name),NotificationManager.IMPORTANCE_LOW));
   PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ServerService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
   Notification note=new Notification.Builder(this,"server")
-    .setSmallIcon(getApplicationInfo().icon).setContentTitle("FotoTakip sunucusu")
-    .setContentText("Arka planda çalışıyor").setContentIntent(open).setOngoing(true)
-    .addAction(new Notification.Action.Builder(null,"Sunucuyu durdur",stop).build()).build();
+    .setSmallIcon(getApplicationInfo().icon).setContentTitle(getString(R.string.server_name))
+    .setContentText(getString(R.string.server_running)).setContentIntent(open).setOngoing(true)
+    .addAction(new Notification.Action.Builder(null,getString(R.string.server_stop),stop).build()).build();
   startForeground(12,note);
   if(!started){
    new File(data,"ready").delete();
@@ -109,7 +109,7 @@ public final class ServerService extends Service {
    System.loadLibrary("entry");
    Main.start();
   }catch(Throwable t){
-   try(FileWriter out=new FileWriter(new File(data,"error"))){out.write("Sunucu başlatılamadı.");}
+   try(FileWriter out=new FileWriter(new File(data,"error"))){out.write(getString(R.string.server_failed));}
    catch(IOException ignored){}
   }
  }

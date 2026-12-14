@@ -26,11 +26,11 @@ public class Main extends Activity {
  String pendingReportCsv;
  ValueCallback<Uri[]> files;
  GeolocationPermissions.Callback geo;
- void fail(String msg){runOnUiThread(()->status.setText("FotoTakip açılamadı\n"+msg));}
+ void fail(String msg){runOnUiThread(()->status.setText(getString(R.string.open_failed,msg)));}
  public void onCreate(Bundle bundle){
   super.onCreate(bundle);
   DriveBackup.cleanup(this);
-  status=new TextView(this);status.setGravity(Gravity.CENTER);status.setText("FotoTakip hazırlanıyor…");setContentView(status);
+  status=new TextView(this);status.setGravity(Gravity.CENTER);status.setText(getString(R.string.preparing));setContentView(status);
   data=new File(getFilesDir(),"records");
   if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},7);
@@ -42,7 +42,7 @@ public class Main extends Activity {
      if(isDestroyed())return;
      if(i==600){
       if(!new File(data,"restore").exists() && !ready.exists())break;
-      runOnUiThread(()->status.setText("Yedek doğrulanıyor ve kurtarma kopyası hazırlanıyor…"));
+      runOnUiThread(()->status.setText(getString(R.string.verifying_recovery)));
      }
      Thread.sleep(100);
      if(ServerService.started && new File(data,"error").exists()){
@@ -57,7 +57,7 @@ public class Main extends Activity {
       }
      }
     }
-    fail("Başlatma zaman aşımına uğradı.");
+    fail(getString(R.string.startup_timeout));
    }catch(Exception e){fail(e.toString());}
   }).start();
  }
@@ -90,7 +90,7 @@ public class Main extends Activity {
       startActivityForResult(save,SAVE_REPORT_CSV);
      }catch(ActivityNotFoundException e){
       pendingReportCsv=null;
-      Toast.makeText(Main.this,"Dosya seçici bulunamadı",Toast.LENGTH_LONG).show();
+      Toast.makeText(Main.this,getString(R.string.file_picker_missing),Toast.LENGTH_LONG).show();
      }
     });
    }
@@ -110,7 +110,7 @@ public class Main extends Activity {
       if(u.getPath().equals("/service-options"))serviceOptions();
       else try{
        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),5);
-      }catch(ActivityNotFoundException e){Toast.makeText(Main.this,"Dosya seçici bulunamadı",Toast.LENGTH_LONG).show();}
+      }catch(ActivityNotFoundException e){Toast.makeText(Main.this,getString(R.string.file_picker_missing),Toast.LENGTH_LONG).show();}
      }
      return true;
     }
@@ -138,7 +138,7 @@ public class Main extends Activity {
       new File(getCacheDir(),"shot.jpg").delete();
       startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,shot).addFlags(3),1);
      }else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,p.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE),2);
-    }catch(Exception e){files=null;cb.onReceiveValue(null);Toast.makeText(Main.this,"Kamera veya galeri açılamadı",Toast.LENGTH_SHORT).show();}
+    }catch(Exception e){files=null;cb.onReceiveValue(null);Toast.makeText(Main.this,getString(R.string.camera_gallery_failed),Toast.LENGTH_SHORT).show();}
     return true;
    }
    public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){
@@ -163,19 +163,19 @@ public class Main extends Activity {
   LinearLayout fields=new LinearLayout(this);
   fields.setOrientation(LinearLayout.VERTICAL);
   fields.setPadding(40,12,40,12);
-  EditText pass=passwordField("Yedek parolası"), again=passwordField("Parolayı tekrar yazın");
+  EditText pass=passwordField(getString(R.string.backup_password)), again=passwordField(getString(R.string.repeat_password));
   fields.addView(pass);
   if(save)fields.addView(again);
-  AlertDialog dialog=new AlertDialog.Builder(this).setTitle(save?"Şifreli Drive yedeği":"Yedeği geri yükle")
-    .setMessage(save?"En az 12 karakter seçin. Parolayı ayrı saklayın. Unutursanız yedek açılamaz. Drive ekranında hesabı ve klasörü kontrol edin.":
-      "Yalnızca kendi yedeğinizi kullanın. Eski ZIP için parola alanını boş bırakın. Yeniden başlatınca mevcut kayıtlar kalıcı olarak değiştirilecek.")
-    .setView(fields).setNegativeButton("Vazgeç",null)
-    .setPositiveButton(save?"Drive’ı aç":"Geri yükle",null).create();
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle(save?getString(R.string.drive_backup):getString(R.string.restore_backup))
+    .setMessage(save?getString(R.string.drive_backup_help):
+      getString(R.string.restore_help))
+    .setView(fields).setNegativeButton(getString(R.string.cancel),null)
+    .setPositiveButton(save?getString(R.string.open_drive):getString(R.string.restore),null).create();
   dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   dialog.show();
   dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
    if(save && (pass.length()<12 || !android.text.TextUtils.equals(pass.getText(),again.getText()))){
-    pass.setError("En az 12 karakter ve iki alanda aynı parola gerekli.");return;
+    pass.setError(getString(R.string.password_mismatch));return;
    }
    char[] secret=new char[pass.length()];
    pass.getText().getChars(0,pass.length(),secret,0);
@@ -185,7 +185,7 @@ public class Main extends Activity {
  }
  void exportBackup(Uri dest,char[] secret){
   String cookies=CookieManager.getInstance().getCookie(base);
-  Toast.makeText(this,"Yedek hazırlanıyor…",Toast.LENGTH_SHORT).show();
+  Toast.makeText(this,getString(R.string.backup_preparing),Toast.LENGTH_SHORT).show();
   new Thread(()->{
    File archive=null;
    java.net.HttpURLConnection conn=null;
@@ -206,14 +206,14 @@ public class Main extends Activity {
      if(total!=conn.getContentLengthLong())throw new IOException();
     }
     if(dest!=null){
-     runOnUiThread(()->Toast.makeText(this,"Yedek kaydedildi",Toast.LENGTH_LONG).show());
+     runOnUiThread(()->Toast.makeText(this,getString(R.string.backup_saved),Toast.LENGTH_LONG).show());
     }else{
      File ready=archive;
      runOnUiThread(()->shareWithDrive(ready));
     }
    }catch(Exception e){
     if(archive!=null)archive.delete();
-    runOnUiThread(()->Toast.makeText(this,"Yedek hazırlanamadı. Oturumu ve boş alanı kontrol edin.",Toast.LENGTH_LONG).show());
+    runOnUiThread(()->Toast.makeText(this,getString(R.string.backup_failed),Toast.LENGTH_LONG).show());
    }finally{Arrays.fill(secret,(char)0);if(conn!=null)conn.disconnect();}
   }).start();
  }
@@ -226,7 +226,7 @@ public class Main extends Activity {
   try{startActivity(upload);}
   catch(ActivityNotFoundException e){
    archive.delete();
-   Toast.makeText(this,"Google Drive uygulamasını yükleyin veya etkinleştirin.",Toast.LENGTH_LONG).show();
+   Toast.makeText(this,getString(R.string.drive_missing),Toast.LENGTH_LONG).show();
   }
  }
  void stopServer(){
@@ -236,28 +236,28 @@ public class Main extends Activity {
  /** Pil optimizasyonu açıkken Android ekran kapalıyken ağı keser; ekip sunucuya ulaşamaz. */
  void askBatteryExemption(){
   if(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))return;
-  new AlertDialog.Builder(this).setTitle("Arka planda çalışma")
-   .setMessage("Ekran kapalıyken ekibin sunucuya ulaşabilmesi için FotoTakip pil optimizasyonundan muaf tutulmalı. Samsung, Xiaomi ve Huawei'de ayrıca pil ayarlarından uygulamanın \"uyku moduna\" alınmadığını kontrol edin.")
-   .setPositiveButton("İzin ver",(d,k)->{
+  new AlertDialog.Builder(this).setTitle(getString(R.string.background_title))
+   .setMessage(getString(R.string.background_help))
+   .setPositiveButton(getString(R.string.allow),(d,k)->{
     try{startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName())));}
-    catch(ActivityNotFoundException e){Toast.makeText(this,"Pil ayarlarından FotoTakip'i \"Kısıtlanmamış\" yapın.",Toast.LENGTH_LONG).show();}
-   }).setNegativeButton("Sonra",null).show();
+    catch(ActivityNotFoundException e){Toast.makeText(this,getString(R.string.battery_settings_help),Toast.LENGTH_LONG).show();}
+   }).setNegativeButton(getString(R.string.later),null).show();
  }
  void serviceOptions(){
   SharedPreferences prefs=getSharedPreferences("service",0);
   boolean[] flags={prefs.getBoolean("boot",false),prefs.getBoolean("wake",false)};
-  new AlertDialog.Builder(this).setTitle("Sunucu ayarları")
-   .setMultiChoiceItems(new String[]{"Telefon açılınca başlat","Ekran kapalıyken işlemciyi uyanık tut (pil tüketir)"},flags,(d,k,b)->flags[k]=b)
-   .setPositiveButton("Kaydet",(d,k)->{
+  new AlertDialog.Builder(this).setTitle(getString(R.string.server_settings))
+   .setMultiChoiceItems(new String[]{getString(R.string.start_on_boot),getString(R.string.keep_awake)},flags,(d,k,b)->flags[k]=b)
+   .setPositiveButton(getString(R.string.save),(d,k)->{
     prefs.edit().putBoolean("boot",flags[0]).putBoolean("wake",flags[1]).apply();
     startService(new Intent(this,ServerService.class).setAction("settings"));
     if(flags[0]||flags[1])askBatteryExemption();
-   }).setNegativeButton("Vazgeç",null)
-   .setNeutralButton("Sunucuyu durdur",(d,k)->stopServer()).show();
+   }).setNegativeButton(getString(R.string.cancel),null)
+   .setNeutralButton(getString(R.string.server_stop),(d,k)->stopServer()).show();
  }
  void importBackup(Uri uri,char[] secret){
   String cookies=CookieManager.getInstance().getCookie(base);
-  AlertDialog wait=new AlertDialog.Builder(this).setMessage("Yedek doğrulanıyor…").setCancelable(false).show();
+  AlertDialog wait=new AlertDialog.Builder(this).setMessage(getString(R.string.backup_verifying)).setCancelable(false).show();
   new Thread(()->{
    File tmp=new File(data,"incoming.tmp"), source=new File(data,"incoming.zip");
    java.net.HttpURLConnection conn=null;
@@ -289,11 +289,11 @@ public class Main extends Activity {
      // IndexedDB'deki bekleyen fotoğrafları silme.
      web.evaluateJavascript("navigator.serviceWorker?.controller?.postMessage('clear-private')",null);
      CookieManager.getInstance().removeAllCookies(null);
-     new AlertDialog.Builder(this).setMessage("Yedek doğrulandı. Sunucuyu durdurup FotoTakip’i yeniden açın. Yedekteki hesapla giriş yapın.")
-      .setCancelable(false).setPositiveButton("Durdur",(d,k)->stopServer()).show();
+     new AlertDialog.Builder(this).setMessage(getString(R.string.backup_verified))
+      .setCancelable(false).setPositiveButton(getString(R.string.stop),(d,k)->stopServer()).show();
     });
    }catch(Exception e){
-    runOnUiThread(()->{wait.dismiss();Toast.makeText(this,"İçe aktarma doğrulanamadı. Parolayı, dosyayı, boş alanı ve oturumu kontrol edin.",Toast.LENGTH_LONG).show();});
+    runOnUiThread(()->{wait.dismiss();Toast.makeText(this,getString(R.string.import_failed),Toast.LENGTH_LONG).show();});
    }finally{Arrays.fill(secret,(char)0);if(conn!=null)conn.disconnect();tmp.delete();source.delete();}
   }).start();
  }
@@ -336,10 +336,10 @@ public class Main extends Activity {
      writer.write(csv);
     }
    }catch(IOException|SecurityException e){
-    runOnUiThread(()->Toast.makeText(this,"Rapor kaydedilemedi",Toast.LENGTH_LONG).show());
+    runOnUiThread(()->Toast.makeText(this,getString(R.string.report_failed),Toast.LENGTH_LONG).show());
     return;
    }
-   runOnUiThread(()->Toast.makeText(this,"Rapor kaydedildi",Toast.LENGTH_SHORT).show());
+   runOnUiThread(()->Toast.makeText(this,getString(R.string.report_saved),Toast.LENGTH_SHORT).show());
   }).start();
  }
  public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else moveTaskToBack(true);}

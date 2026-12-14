@@ -16,7 +16,7 @@ description: FotoTakip koduna özellik eklerken, hata düzeltirken veya yeniden 
 ## Kurallar
 1. **Yalnızca Python standart kütüphanesi** (Pillow isteğe bağlı). Termux'ta derleme gerektiren paket ekleme.
 2. İstemcide npm/derleme yok; harici CDN yok (çevrimdışı çalışmalı). Kütüphane gerekiyorsa `web/vendor/` altına konur.
-3. Kullanıcıya görünen metin Türkçe, kısa, eylem adıyla aynı ("Kaydet" → "Kaydedildi").
+3. Kullanıcıya görünen kaynak metni kısa ve Türkçe yaz ("Kaydet" → "Kaydedildi"). `t()` ile sar ve `web/i18n/en.json` ile `web/i18n/de.json` sözlüklerine ekle. Sabit HTML metinlerinde `data-i18n` kullan. `ApiError` kaynak iletilerini Türkçe yaz ve aynı sözlüklere ekle.
 4. Şema değişikliği = yeni `MIGRATIONS[n]` + `SCHEMA_VERSION`. Tablo yeniden kuruluyorsa `REBUILD_MIGRATIONS`'a ekle (yabancı anahtarlar göç sırasında kapanır, sonra `foreign_key_check`).
 5. Yeni uç eklerken yetki denetimini `perms` ile yap, görünmeyen kayda **404** dön (varlığını sızdırma).
 

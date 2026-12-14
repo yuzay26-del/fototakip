@@ -138,7 +138,7 @@ def generate(con, user, kind, day, pid=None, frequency=None):
     return {"title": TITLES[kind], "start": start, "end": end, "day": today, "summary": [
         {"name": label, "count": counts[key]} for key, label in COUNTS.items()],
         "group_label": "Personel" if kind == "daily" else "Ekip",
-        "groups": groups, "columns": [label for _, label in columns],
+        "groups": groups, "columns": [label for _, label in columns], "column_keys": [key for key, _ in columns],
         "rows": [[row[key] for key, _ in columns] for row in rows]}, included
 
 

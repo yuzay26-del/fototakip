@@ -38,12 +38,13 @@ unzip -q "$cache/p.zip"
 unzip -q "$cache"/ziglang-0.13.0*.whl -d cc
 chmod +x cc/ziglang/zig
 tar xzf "$cache/py.tgz"
-mkdir -p lib/arm64-v8a classes assets
+mkdir -p lib/arm64-v8a classes assets generated
 mv tunnel lib/arm64-v8a/libcloudflared.so
 cp prefix/lib/{libpython3.14,libcrypto_python,libssl_python,libsqlite3_python}.so lib/arm64-v8a/
 export ZIG_GLOBAL_CACHE_DIR="$work/zigcache" PATH="$work/android-15:$PATH"
 cc/ziglang/zig cc -target aarch64-linux-android -ffreestanding -fPIC -nostdlib -shared -Wl,-z,max-page-size=16384 "$root/android/entry.c" -Lprefix/lib -lpython3.14 -o lib/arm64-v8a/libentry.so
-java -jar "$cache/ecj.jar" -8 -nowarn -classpath android-35/android.jar -d classes "$root"/android/*.java
+aapt package -f -m -J generated -M "$root/android/AndroidManifest.xml" -S "$root/android/res" -I android-35/android.jar
+java -jar "$cache/ecj.jar" -8 -encoding UTF-8 -nowarn -classpath android-35/android.jar -d classes "$root"/android/*.java generated/tr/fototakip/mobile/R.java
 d8 --lib android-35/android.jar --min-api 26 classes/tr/fototakip/mobile/*.class
 cp "$root/android/cloudflared-LICENSE.txt" assets/
 python3 - "$root" <<'PY'
