@@ -2,7 +2,7 @@
 
 Saha teknisyenleri için fotoğraf tabanlı iş takibi. Her iş bir fotoğrafla açılır ("önce") ve bir fotoğrafla kapanır ("sonra"). Yönetici iki fotoğrafı karşılaştırır, onaylar ya da gerekçe yazarak geri gönderir.
 
-**Durum: v2.1.1.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
+**Durum: v2.2.0.** [Bağımsız Android APK, QR, imza ve yedekleme](android/README.md) veya Termux kurulumu kullanılabilir. Sunucu yalnızca Python standart kütüphanesini kullanır, derleme gerektiren paket yoktur.
 
 2.0.0 ile sahip Yönetim → Sistem'den ticari modülleri açabilir. Stok ve personel zimmeti izlenebilir, müşterinin süreli bağlantıyla onayladığı teklif işe çevrilebilir ve alacaklarla ödemeler kaydedilebilir. Ödeme kayıtları elle girilir.
 

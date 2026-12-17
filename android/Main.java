@@ -17,7 +17,7 @@ public class Main extends Activity {
  static native int start();
 
  static final String key=UUID.randomUUID().toString();
- static final Uri shot=Uri.parse("content://tr.fototakip.mobile.shot/shot.jpg");
+ Uri shot;
  static final int SAVE_REPORT_CSV=8;
  WebView web;
  TextView status;
@@ -30,6 +30,9 @@ public class Main extends Activity {
  public void onCreate(Bundle bundle){
   super.onCreate(bundle);
   DriveBackup.cleanup(this);
+  File[] photos=getCacheDir().listFiles();
+  if(photos!=null)for(File f:photos)
+   if(Shot.valid(f.getName()) && f.lastModified()<System.currentTimeMillis()-86400000L) f.delete();
   status=new TextView(this);status.setGravity(Gravity.CENTER);status.setText(getString(R.string.preparing));setContentView(status);
   data=new File(getFilesDir(),"records");
   if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
@@ -135,7 +138,7 @@ public class Main extends Activity {
     files=cb;
     try{
      if(p.isCaptureEnabled()){
-      new File(getCacheDir(),"shot.jpg").delete();
+      shot=Uri.parse("content://tr.fototakip.mobile.shot/shot-"+java.util.UUID.randomUUID()+".jpg");
       startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,shot).addFlags(3),1);
      }else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,p.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE),2);
     }catch(Exception e){files=null;cb.onReceiveValue(null);Toast.makeText(Main.this,getString(R.string.camera_gallery_failed),Toast.LENGTH_SHORT).show();}

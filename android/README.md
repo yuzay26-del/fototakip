@@ -1,4 +1,4 @@
-# FotoTakip Android 1.3.0
+# FotoTakip Android 2.2.0
 
 Android 8 ve üzeri ARM64 cihazlar için yerel WebView ve Python sunucusu. Ekran kapansa da sunucu Android ön plan servisinde çalışır. Bildirim izni verildiğinde kalıcı bildirimden durdurabilirsiniz. **Yönetim → Sistem → Bağlantılar → Sunucu ayarları ve durdurma** altında açılışta başlatma ve işlemciyi uyanık tutma seçenekleri bulunur. İkisi de başlangıçta kapalıdır. Uyanık tutma pil tüketir. Biri açıldığında FotoTakip pil optimizasyonundan muafiyet ister; muafiyet olmadan Android ekran kapalıyken ağı keser ve ekip sunucuya ulaşamaz. Açılışta başlatma açıksa sunucu uygulama güncellendikten sonra da kendiliğinden başlar. Android pil kısıtlamaları, zorla durdurma ve üretici ayarları erişimi veya yedeklemeyi kesebilir.
 

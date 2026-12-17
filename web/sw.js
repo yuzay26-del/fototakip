@@ -2,7 +2,7 @@
    Yalnızca güvenli bağlamda (https veya localhost) çalışır. */
 importScripts('/i18n.js');
 
-const VERSION = 'ft-2.1.1';
+const VERSION = 'ft-2.2.0';
 const TILES = 'ft-tiles';
 const TILE_LIMIT = 800; // yaklaşık 15-20 MB
 const DICTIONARIES = Object.keys(I18N.languages).filter(code => code !== 'tr').map(code => `/i18n/${code}.json`);
@@ -13,7 +13,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== TILES).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && /^ft-\d+\.\d+\.\d+$/.test(k)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 const networkFirst = async req => {
@@ -61,5 +61,15 @@ self.addEventListener('fetch', e => {
   if (['/teklif.html', '/teklif.js'].includes(url.pathname) || url.pathname.startsWith('/api/teklif')) return;
   if (url.pathname === '/api/events' || url.pathname === '/api/backup') return;
   if (url.pathname.startsWith('/files/')) { e.respondWith(fetch(req, { cache: 'no-store' })); return; }
+  if (url.pathname === '/api/bootstrap' && url.searchParams.has('fresh')) {
+    e.respondWith((async () => {
+      const res = await fetch(req, { cache: 'no-store' });
+      const cache = await caches.open(VERSION);
+      if (res.ok) await cache.put('/api/bootstrap', res.clone()).catch(() => {});
+      else await cache.delete('/api/bootstrap');
+      return res;
+    })());
+    return;
+  }
   if (url.pathname === '/api/bootstrap' || req.mode === 'navigate' || SHELL.includes(url.pathname)) { e.respondWith(networkFirst(req)); return; }
 });

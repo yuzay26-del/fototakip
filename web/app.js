@@ -284,9 +284,9 @@ async function run(fn, ok) {
 }
 
 let authEpoch = 0;
-async function reload() {
+async function reload(fresh = false) {
   const epoch = authEpoch;
-  const d = await api('GET', '/api/bootstrap');
+  const d = await api('GET', fresh ? '/api/bootstrap?fresh=1' : '/api/bootstrap');
   if (epoch !== authEpoch) return;
   if (S.me?.id !== d.me.id || !d.settings.commercial_enabled || S.me?.role !== d.me.role) {
     S.trade = newCommercialState();
@@ -460,6 +460,15 @@ function showSetup(msg = '') {
   </form>`;
   $('#su-code').focus();
 }
+async function enterWorkspace(fresh = true) {
+  const epoch = authEpoch;
+  await reload(fresh);
+  if (epoch !== authEpoch || !S.me || !S.loaded) return false;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  measureChrome();
+  return true;
+}
 async function doSetup() {
   const err = $('#lg-err');
   if ($('#su-pass').value !== $('#su-pass2').value) { err.textContent = I18N.t("Parolalar aynı değil."); return; }
@@ -467,12 +476,11 @@ async function doSetup() {
     await api('POST', '/api/setup', { code: $('#su-code').value, name: $('#su-name').value.trim(), username: $('#su-user').value.trim().toLowerCase(), password: $('#su-pass').value });
     S.needsSetup = false;
     Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', quick: '', pending: [] });
-    $('#login').hidden = true; $('#app').hidden = false;
-    await reload();
+    if (!await enterWorkspace()) return;
     startEvents();
     toast(`${I18N.t("Hoş geldin. İlk müşterini ve ekibini")} <b>${I18N.t("Yönetim")}</b> ${I18N.t("bölümünden ekle.")}`);
   } catch (e) {
-    if (e?.code === 'already_setup') { S.needsSetup = false; showLogin(e.message); return; }
+    if (!S.needsSetup || e?.code === 'already_setup') { S.needsSetup = false; showLogin(e.message); return; }
     err.textContent = e instanceof NetErr ? I18N.t("Sunucuya ulaşılamıyor.") : e.message;
   }
 }
@@ -480,6 +488,13 @@ function showLogin(msg = '') {
   authEpoch++; es?.close(); es = null; clearTimeout(reloadTimer);
   S.modal = null; renderModal(); S.integ = null; mailbox = null; mailSeq++;
   S.queueCount = 0;
+  S.pending.forEach(p => URL.revokeObjectURL(p.url));
+  S.pending = [];
+  S.cam = {target:'new', project:null, type:'before'};
+  S.addType = 'progress';
+  S.filtersOpen = false; S.workOpen = false; S.mapQ = ''; S.admQ = '';
+  if (M.el) destroyMap();
+  for (const id of ['main','sheet','hdr','dock','toasts']) document.getElementById(id).replaceChildren();
   document.querySelectorAll('dialog[open]').forEach(d => d.close());
   navigator.serviceWorker?.controller?.postMessage('clear-private');
   if (S.needsSetup) return showSetup(msg);
@@ -510,8 +525,7 @@ async function doLogin(username, password) {
   try {
     await api('POST', '/api/login', { username, password });
     Object.assign(S, { view: 'board', open: null, project: 'all', q: '', searchIds: null, mcol: 'progress', quick: '', pending: [] });
-    $('#login').hidden = true; $('#app').hidden = false;
-    await reload();
+    if (!await enterWorkspace()) return;
     startEvents(); refreshQueueCount();
     flushQueue();
   } catch (e) {
@@ -680,7 +694,7 @@ function renderDock() {
   const items = [['board', I18N.t("İşler"), 'board'], ['gallery', I18N.t("Galeri"), 'gallery'], ['camera', I18N.t("Kamera"), 'camera'], ['map', I18N.t("Harita"), 'map'], fifth];
   const cur = v => (S.view === v || (v === 'profile' && S.view === 'report')) ? ' aria-current="page"' : '';
   $('#dock').innerHTML = `<div class="nav-brand"><span class="mark">${ic('camera')}</span><span class="hide-m">FotoTakip</span></div>`
-    + items.map(([v, l, i]) => `<button class="nav ${v === 'camera' ? 'cam' : ''}" data-act="go" data-view="${v}"${cur(v)}><span class="pillbg">${ic(i)}</span><span>${l}</span>${v === 'camera' && S.queueCount ? `<span class="dotb">${S.queueCount}</span>` : ''}</button>`).join('')
+    + items.map(([v, l, i]) => `<button class="nav ${v === 'camera' ? 'cam' : ''}" data-act="${v === 'camera' && S.view === 'board' && !S.pending.length && S.projects.length ? 'quickShot' : 'go'}" data-view="${v}"${cur(v)}><span class="pillbg">${ic(i)}</span><span>${l}</span>${v === 'camera' && S.queueCount ? `<span class="dotb">${S.queueCount}</span>` : ''}</button>`).join('')
     + `<button class="nav-me" data-act="go" data-view="profile" aria-label="${esc(I18N.t("Profil"))}"${S.view === 'profile' ? ' aria-current="page"' : ''}><span class="me">${esc(S.me.short)}</span><span class="hide-m">${esc(S.me.name)}</span></button>`;
 }
 
@@ -829,13 +843,17 @@ function viewBoard() {
     if (t.assignee_id) (groups['person-' + t.assignee_id] ??= []).push(t);
   }
   const ts = S.quick ? groups[S.quick] || [] : tasks;
-  const summary = hero(groups) + workPanel(active, groups);
+  const summary = hero(groups);
+  const shortcuts = S.projects.length ? `<div class="launch">
+    <button class="btn" data-act="quickGallery">${ic('image','s')}${I18N.t("Galeriden seç")}</button>
+    ${canDispatch() ? `<button class="btn primary" data-act="newTask">${ic('plus','s')}${I18N.t("Yeni iş")}</button>` : ''}
+    <button class="btn" data-act="go" data-view="report">${ic('report','s')}${I18N.t("Raporlar")}</button>
+  </div>` : '';
   const modes = [['kanban', 'board', I18N.t("Pano")], ['list', 'list', I18N.t("Liste")], ['calendar', 'calendar', I18N.t("Takvim")]];
-  const head = `<div class="bar board-tools">
+  const head = `<div class="board-controls">${shortcuts}<div class="bar board-tools">
     <div class="search">${ic('search', 's')}<label class="vh" for="q">${I18N.t("İşlerde ara")}</label><input id="q" class="input" type="search" placeholder="${esc(I18N.t("İşlerde ara"))}" value="${esc(S.q)}" data-input="search" autocomplete="off"></div>
     <div class="seg" role="group" aria-label="${esc(I18N.t("Görünüm"))}">${modes.map(([m, i, l]) => `<button data-act="mode" data-mode="${m}" aria-pressed="${(S.quick ? 'list' : S.boardMode) === m}" aria-label="${l}" title="${l}">${ic(i, 's')}</button>`).join('')}</div>
-    ${canDispatch() && S.projects.length ? `<button class="btn primary icon" data-act="newTask" aria-label="${esc(I18N.t("Yeni iş"))}" title="${esc(I18N.t("Yeni iş"))}">${ic('plus')}</button>` : ''}
-  </div>${filtersPanel(ts)}`;
+  </div></div>${S.tasks.length ? workPanel(active, groups) : ''}${filtersPanel(ts)}`;
   if (!S.projects.length && canCust()) return head + empty('building', I18N.t("Henüz müşteri yok"), `<button class="btn primary" data-act="admNew" data-kind="customer">${ic('plus', 's')}${I18N.t("Müşteri ekle")}</button>`);
   if (!S.tasks.length) return head + empty('board', canDispatch() ? I18N.t("Henüz iş yok") : I18N.t("Sana atanmış iş yok"),
     canDispatch() ? `<button class="btn primary" data-act="newTask">${ic('plus', 's')}${I18N.t("İş aç")}</button>` : '');
@@ -850,19 +868,20 @@ function viewBoard() {
     </section>`;
   }).join('');
   return summary + head + `
-    <div class="seg coltabs" role="group" aria-label="${esc(I18N.t("Durum"))}">${STATUSES.map(s => `<button data-act="mcol" data-col="${s.id}" aria-pressed="${S.mcol === s.id}"><span class="st ${s.id}">${ST_ICON[s.id]}</span>${s.short}<b class="num">${ts.filter(t => t.status === s.id).length}</b></button>`).join('')}</div>
+    <div class="seg coltabs" role="group" aria-label="${esc(I18N.t("Durum"))}">${STATUSES.map(s => `<button data-act="mcol" data-col="${s.id}" aria-pressed="${S.mcol === s.id}"><span class="st ${s.id}">${ST_ICON[s.id]}</span><span class="state-label">${s.short}</span><b class="num">${ts.filter(t => t.status === s.id).length}</b></button>`).join('')}</div>
     <div class="board">${cols}</div>`;
 }
 /* Karşılama bandı: selam, meslek, bugünün üç sayısı. Sayılar kişinin gördüğü işlerden. */
 function hero(groups) {
   const h = new Date().getHours();
+  const date = new Date().toLocaleDateString(I18N.lang, {weekday:'short', day:'numeric', month:'short'});
   const hi = h < 6 ? I18N.t("İyi geceler") : h < 12 ? I18N.t("Günaydın") : h < 18 ? I18N.t("İyi günler") : I18N.t("İyi akşamlar");
   const prof = professionBg();
   const { today: { length: today }, late: { length: late }, review: { length: rev } } = groups;
   const k = (n, l, i, c, col) => `<button class="hk ${c}" data-act="heroCol" aria-pressed="${S.quick === col}" data-col="${col}" title="${l}"><span>${ic(i, 'xs')}<b class="num">${n}</b></span><small>${l}</small></button>`;
   return `<section class="hero" style="--bg-tint:${prof.color}">
     <span class="hero-art" aria-hidden="true">${ic(prof.lead || prof.pal.icons[0], 'l')}</span>
-    <div class="hero-t"><small>${hi}</small><h2>${esc(S.me.name.split(' ')[0])}</h2><span class="hero-tag">${ic(prof.lead || prof.pal.icons[0], 'xs')}${esc(prof.label)}</span></div>
+    <div class="hero-t"><small>${hi} · ${esc(date)}</small><h2>${esc(S.me.name.split(' ')[0])}</h2><span class="hero-tag">${ic(prof.lead || prof.pal.icons[0], 'xs')}${esc(prof.label)}</span></div>
     <div class="hero-k">${k(today, I18N.t("Bugün"), 'calendar', today ? 'warn' : '', 'today')}${k(late, I18N.t("Geciken"), 'alert', late ? 'bad' : '', 'late')}${k(rev, I18N.t("Onayda"), 'clock', '', 'review')}</div>
   </section>`;
 }
@@ -870,6 +889,13 @@ function canAdvance(t) {
   if (t.status === 'done' || (t.status === 'review' && !right('review'))) return false;
   if (canDispatch()) return !isPool(t) || isMgr();
   return t.assignee_id === S.me.id && t.status !== 'review';
+}
+function taskShortcuts(t) {
+  if (!mine(t)) return '';
+  return `<div class="task-shortcuts">
+    <button data-act="taskPhoto" data-id="${t.id}">${ic('camera','s')}${I18N.t("Fotoğraf ekle")}</button>
+    <button data-act="taskNote" data-id="${t.id}">${ic('chat','s')}${I18N.t("Not ekle")}</button>
+  </div>`;
 }
 function card(t) {
   const pid = coverPid(t), anns = annCount(t), p = proj(t.project_id), pool = isPool(t);
@@ -891,16 +917,16 @@ function card(t) {
         <button class="ib" data-act="taskMenu" data-id="${t.id}" aria-label="${esc(I18N.t("İş işlemleri: {value}", { value: esc(t.no_label) }))}">•••</button></div>
       ${t.location_name ? `<div class="job-location">${ic('pin', 'xs')}${esc(t.location_name)}</div>` : ''}
       <div class="meta">${skillChip(t.skill_id)}<span class="cust">${ic('pin', 'xs')}<span>${esc(p?.client || p?.short)}</span></span><span class="due ${dueCls(t)}">${dueLabel(t)}</span>${av(t.assignee_id)}</div>
-    </div></article>`;
+    </div>${taskShortcuts(t)}</article>`;
 }
 function viewList(ts) {
   const rows = [...ts].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.due.localeCompare(b.due));
   if (!rows.length) return empty('search', I18N.t("Eşleşen iş yok"));
-  return `<div class="list">${rows.map(t => `<button class="lrow" data-act="open" data-id="${t.id}">
+  return `<div class="list">${rows.map(t => `<div class="list-entry"><button class="lrow" data-act="open" data-id="${t.id}">
       ${coverPid(t) ? `<img src="${thumb(coverPid(t))}" alt="" loading="lazy">` : `<span class="ph">${ic('image', 's')}</span>`}
       <span style="min-width:0"><b class="${t.untitled ? 'muted' : ''}">${esc(I18N.jobTitle(t.title, t.untitled))}</b><span class="meta">${skillChip(t.skill_id)}<span class="no">${esc(t.no_label)}</span><span class="cust">${esc(proj(t.project_id)?.client || proj(t.project_id)?.short)}</span></span>
         ${t.location_name ? `<span class="job-location">${ic('pin', 'xs')}${esc(t.location_name)}</span>` : ''}</span>
-      <span class="end">${stPill(t.status)}<span class="due ${dueCls(t)}">${dueLabel(t)}</span></span></button>`).join('')}</div>`;
+      <span class="end">${stPill(t.status)}<span class="due ${dueCls(t)}">${dueLabel(t)}</span></span></button>${taskShortcuts(t)}</div>`).join('')}</div>`;
 }
 function viewCalendar(ts) {
   const { y, m } = S.cal;
@@ -935,7 +961,9 @@ function viewGallery() {
 async function warmCamGps() {
   if (!window.isSecureContext || !navigator.geolocation) return;
   S.cam.locating = true; renderMain();
+  const epoch = authEpoch;
   const pos = await deviceGps();
+  if (epoch !== authEpoch) return;
   S.cam.locating = false;
   if (S.view !== 'camera') return;
   if (pos) {
@@ -965,7 +993,7 @@ function viewCamera() {
     canCust() ? `<button class="btn primary" data-act="admNew" data-kind="customer">${ic('plus', 's')}${I18N.t("Müşteri ekle")}</button>` : '');
   const n = S.pending.length;
   const label = f.target === 'new' ? (n > 1 ? I18N.t("{n} fotoğrafla iş aç", { n: n }) : I18N.t("İş aç")) : (n > 1 ? I18N.t("{n} fotoğrafı ekle", { n: n }) : I18N.t("İşe ekle"));
-  return `<div class="cam">
+  return `<div class="cam ${n ? 'has-photos' : ''}">
     <div class="stack">
       <label class="shutter" for="cam-file"><span class="lens">${ic('camera')}</span>${I18N.t("Fotoğraf çek")}</label>
       <input id="cam-file" class="vh" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple data-change="camFile">
@@ -1060,8 +1088,8 @@ function customerIcon(p, open) {
 }
 function updateMapLayers() {
   if (!M.map) return;
-  const q = (S.mapQ || '').trim().toLocaleLowerCase(I18N.lang);
-  const match = p => !q || [p.client, p.name, p.short, p.address].some(x => (x || '').toLocaleLowerCase(I18N.lang).includes(q));
+  const q = searchKey(S.mapQ);
+  const match = p => !q || [p.client, p.name, p.short, p.address].some(x => searchKey(x).includes(q));
   M.customers.clearLayers();
   const points = [];
   located().forEach(p => {
@@ -1124,8 +1152,8 @@ function renderMapPanel() {
   const p = proj(S.mapPick);
   if (p && S.mapDetail) { box.innerHTML = panelCustomer(p, here); return; }
   // liste: yakınımdakiler ya da açık işe göre
-  const q = (S.mapQ || '').trim().toLocaleLowerCase(I18N.lang);
-  let list = S.projects.filter(x => !q || [x.client, x.name, x.short, x.address].some(v => (v || '').toLocaleLowerCase(I18N.lang).includes(q)));
+  const q = searchKey(S.mapQ);
+  let list = S.projects.filter(x => !q || [x.client, x.name, x.short, x.address].some(v => searchKey(v).includes(q)));
   list = list.map(x => ({ p: x, d: here && x.lat != null ? distM(here.lat, here.lng, x.lat, x.lng) : null, open: openTasksOf(x).length }));
   list.sort((a, b) => here ? ((a.d ?? 9e9) - (b.d ?? 9e9)) : (b.open - a.open));
   const noLoc = S.projects.filter(x => x.lat == null).length;
@@ -1585,11 +1613,11 @@ function loadAdminTab() {
   }
 }
 function admCustomers() {
-  const q = S.admQ.trim().toLocaleLowerCase(I18N.lang);
+  const q = searchKey(S.admQ);
   const list = S.allProjects.filter(p => (S.admArch ? p.archived : !p.archived)
-    && (!q || [p.client, p.name, p.address, p.phone, p.contact].some(v => (v || '').toLocaleLowerCase(I18N.lang).includes(q))));
+    && (!q || [p.client, p.name, p.address, p.phone, p.contact].some(v => searchKey(v).includes(q))));
   const archN = S.allProjects.filter(p => p.archived).length;
-  return `<div class="bar"><div class="search">${ic('search', 's')}<label class="vh" for="adm-q">${I18N.t("Müşteri ara")}</label><input id="adm-q" class="input" type="search" placeholder="${esc(I18N.t("İşlerde ara"))}" value="${esc(S.admQ)}" data-input="admQ" autocomplete="off"></div>
+  return `<div class="bar"><div class="search">${ic('search', 's')}<label class="vh" for="adm-q">${I18N.t("Müşteri ara")}</label><input id="adm-q" class="input" type="search" placeholder="${esc(I18N.t("Müşteri ara"))}" value="${esc(S.admQ)}" data-input="admQ" autocomplete="off"></div>
     ${archN ? `<button class="chip" data-act="admArch" aria-pressed="${!!S.admArch}">${ic('archive', 'xs')}${I18N.t("Arşiv")} <b>${archN}</b></button>` : ''}
     ${canCust() ? `<button class="btn primary icon" data-act="admNew" data-kind="customer" aria-label="${esc(I18N.t("Müşteri ekle"))}" title="${esc(I18N.t("Müşteri ekle"))}">${ic('plus')}</button>` : ''}</div>
     ${list.length ? `<div class="grid-cards">${list.map(custCard).join('')}</div>` : empty('building', q ? I18N.t("Eşleşen müşteri yok") : I18N.t("Müşteri yok"))}`;
@@ -2620,6 +2648,21 @@ async function saveShareNote(form) {
   } finally { button.disabled = false; }
 }
 
+function focusTaskField(id, action) {
+  const t = task(id);
+  if (!t || !mine(t)) return;
+  acts.open({dataset:{id}});
+  if (action === 'delete') return acts.delTask();
+  if (action === 'approve') return acts.approve();
+  const el = document.getElementById(action);
+  if (!el || el.disabled) return;
+  if (action === 'add-file') { el.click(); return; }
+  el.focus({preventScroll: true});
+  el.scrollIntoView({block:'center'});
+  if (el.matches('select, input[type=date]')) {
+    try { el.showPicker?.(); } catch { /* Odaklanan alan elle açılabilir. */ }
+  }
+}
 function taskMenu(id) {
   const t = task(id);
   if (!t || !mine(t) || document.querySelector('dialog[open]')) return;
@@ -2661,17 +2704,7 @@ function taskMenu(id) {
       const priority = t.priority === 'high' ? 'normal' : 'high';
       return run(() => api('PATCH', `/api/tasks/${id}`, {priority, version: t.version}), I18N.t("Öncelik güncellendi"));
     }
-    acts.open({dataset:{id}});
-    if (action === 'delete') return acts.delTask();
-    if (action === 'approve') return acts.approve();
-    const el = document.getElementById(action);
-    if (!el || el.disabled) return;
-    if (action === 'add-file') { el.click(); return; }
-    el.focus({preventScroll: true});
-    el.scrollIntoView({block:'center'});
-    if (el.matches('select, input[type=date]')) {
-      try { el.showPicker?.(); } catch { /* Odaklanan alan elle açılabilir. */ }
-    }
+    focusTaskField(id, action);
   };
   document.body.append(dialog);
   dialog.showModal();
@@ -2826,9 +2859,9 @@ function commercialStockView(page) {
     <div id="commercial-stock-list" class="stack">${commercialStockRows(page, management)}</div></section>`;
 }
 function commercialStockRows(page, management) {
-  const query = S.trade.query.trim().toLocaleLowerCase(I18N.lang);
+  const query = searchKey(S.trade.query);
   const matches = page.materials.filter(m => (management || m.stock[page.own_warehouse])
-    && [m.name, m.code].some(value => (value || '').toLocaleLowerCase(I18N.lang).includes(query)));
+    && [m.name, m.code].some(value => searchKey(value).includes(query)));
   return matches.map(m => {
     const quantity = management ? m.quantity : m.stock[page.own_warehouse];
     const detail = `${tradeDecimal(quantity, 3)} ${m.unit}${m.code ? ' · ' + m.code : ''}`;
@@ -3301,7 +3334,7 @@ const acts = {
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.open(k).then(c => c.delete('/api/bootstrap')))); } } catch {}
     es?.close(); es = null; showLogin();
   },
-  go: a => { S.view = a.dataset.view; S.trade.print = null; S.reportTask = null; S.reports=null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera') warmCamGps(); if (S.view === 'admin') loadAdminTab(); if (S.view === 'stock') loadCommercial(); },
+  go: a => { S.view = a.dataset.view; S.trade.print = null; S.reportTask = null; S.reports=null; S.generatedReport = null; S.printedDocument = null; S.reportMode = null; if (S.view === 'notices') syncMail(); S.open = null; if (S.view !== 'map') { S.mapMode = null; S.pickPoint = null; } render(); window.scrollTo(0, 0); if (S.view === 'camera' && !a.dataset.capture) warmCamGps(); if (S.view === 'admin') loadAdminTab(); if (S.view === 'stock') loadCommercial(); },
   admTab: a => { S.admTab = a.dataset.tab; S.trade.print = null; render(); loadAdminTab(); },
   refreshRatings: loadLowRatings,
   admArch: () => { S.admArch = !S.admArch; render(); },
@@ -3438,6 +3471,25 @@ const acts = {
   auditMore: a => { a.disabled = true; loadAudit(true); },
   trashRestore: async a => { a.disabled = true; const r = await run(() => api('POST', `/api/trash/${a.dataset.id}/restore`), I18N.t("İş geri alındı")); if (!r) a.disabled = false; },
   trashPurge: a => { if (!confirm(I18N.t("{value} kalıcı olarak silinsin mi? Fotoğrafları ve imzası da silinir. Bu işlem geri alınamaz.", { value: a.dataset.label }))) return; run(() => api('DELETE', `/api/trash/${a.dataset.id}`), I18N.t("İş kalıcı olarak silindi")); },
+  quickGallery: () => acts.quickShot('gallery'),
+  quickShot: source => {
+    if (!S.pending.length) {
+      S.cam.target = 'new';
+      S.cam.type = 'before';
+      if (S.project !== 'all' && proj(S.project)) {
+        S.cam.project = S.project;
+        S.cam.location = null;
+        S.cam.userPicked = true;
+      }
+    }
+    acts.go({dataset:{view:'camera', capture:true}});
+    $(source === 'gallery' ? '#cam-gal' : '#cam-file')?.click();
+  },
+  taskPhoto: a => {
+    S.addType = 'progress';
+    focusTaskField(a.dataset.id, 'add-file');
+  },
+  taskNote: a => focusTaskField(a.dataset.id, 'c-text'),
   newTask: async () => {
     if (!S.projects.length) { acts.admNew({ dataset: { kind: 'customer' } }); return; }
     const body = await askNewJob();
@@ -3451,14 +3503,18 @@ const acts = {
   camSubmit: async a => {
     if (!S.pending.length) return;
     a.disabled = true;
-    const gps = await deviceGps();
-    const params = { type: S.cam.type, title: $('#cam-title')?.value.trim() || '', lat: gps?.lat ?? null, lng: gps?.lng ?? null, acc: gps?.acc ?? null };
+    const epoch = authEpoch;
+    const params = { type: S.cam.type, title: $('#cam-title')?.value.trim() || '' };
     if (S.cam.target === 'new') Object.assign(params, {project_id: S.cam.project, location_id: S.cam.location});
     else params.task_id = S.cam.target;
     const files = S.pending.map(p => p.blob);
     S.pending.forEach(p => URL.revokeObjectURL(p.url)); S.pending = [];
     store.set('camera-'+S.me.id,'');
     const camTitle = $('#cam-title'); if (camTitle) camTitle.value = '';
+    renderMain();
+    const gps = await deviceGps();
+    if (epoch !== authEpoch || !S.me) return;
+    Object.assign(params, {lat:gps?.lat ?? null, lng:gps?.lng ?? null, acc:gps?.acc ?? null});
     await submitPhotos(files, params);
     renderMain();
   },
@@ -3621,7 +3677,7 @@ const changes = {
   bulkField: el => { el.form.querySelector('.bulk-value').innerHTML=bulkValue(el.value); },
   tunMode: el => { S.integMode = el.value; renderIntegrations(); },
   hdrProj: el => { S.project = el.value; render(); },
-  camFile: el => { for (const f of el.files) S.pending.push({ blob: f, url: URL.createObjectURL(f) }); el.value = ''; renderMain(); },
+  camFile: el => { for (const f of el.files) S.pending.push({ blob: f, url: URL.createObjectURL(f) }); el.value = ''; renderMain(); if (!S.cam.userPicked && S.cam.target === 'new') warmCamGps(); },
   camTarget: el => { S.cam.target = el.value; renderMain(); },
   camProject: el => { S.cam.project = el.value; S.cam.location = null; S.cam.userPicked = true; renderMain(); },
   camLocation: el => { S.cam.location = el.value || null; },
@@ -3642,7 +3698,15 @@ const changes = {
   due: el => { if (el.value) patchTask({ due: el.value }); },
   priority: el => patchTask({ priority: el.value }),
   addType: el => { S.addType = el.value; },
-  addFile: el => { const files = [...el.files]; el.value = ''; if (files.length) deviceGps().then(g => submitPhotos(files, { type: S.addType, task_id: S.open, lat: g?.lat ?? null, lng: g?.lng ?? null, acc: g?.acc ?? null })).then(r => { if (r?.photo_id && S.open === r.task_id) { S.active = r.photo_id; renderSheet(); } }); },
+  addFile: async el => {
+    const files = [...el.files], task_id = S.open, type = S.addType, epoch = authEpoch;
+    el.value = '';
+    if (!files.length || !task_id) return;
+    const g = await deviceGps();
+    if (epoch !== authEpoch || !S.me) return;
+    const r = await submitPhotos(files, {type, task_id, lat:g?.lat ?? null, lng:g?.lng ?? null, acc:g?.acc ?? null}, {openAfter:false});
+    if (r?.photo_id && S.open === r.task_id) { S.active = r.photo_id; renderSheet(); }
+  },
   check: el => run(() => api('PATCH', `/api/checklist/${el.dataset.cid}`, { done: el.checked }), r => r?.automation?.moved ? `${I18N.t("Tüm kanıtlar tamam · iş")} <b>${I18N.t("Onay bekliyor")}</b>${I18N.t("’a taşındı")}` : null),
   forceOffline: el => { S.forceOffline = el.checked; store.set('ft-force-offline', el.checked ? '1' : '0'); toast(el.checked ? I18N.t("Çevrimdışı test modu açık") : I18N.t("Çevrimdışı test modu kapalı")); render(); if (!el.checked) flushQueue(); },
   taskRight: async el => {
@@ -3861,23 +3925,178 @@ document.addEventListener('submit', e => {
   if (e.target.id === 'setup-form') { doSetup(); return; }
   forms[e.target.dataset.form]?.(e.target);
 });
+/* Arama yalnızca oturumun görebildiği kayıtlar üzerinde çalışır. */
+function searchKey(value) {
+  return String(value ?? '').trim().toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i').replace(/\s+/g, ' ');
+}
+function typoDistance(a, b, limit) {
+  if (Math.abs(a.length - b.length) > limit) return Infinity;
+  let older, prev = Array.from({length:b.length+1}, (_,i) => i);
+  for (let i=1; i<=a.length; i++) {
+    const row = [i];
+    for (let j=1; j<=b.length; j++) {
+      row[j] = Math.min(row[j-1]+1, prev[j]+1, prev[j-1]+(a[i-1] !== b[j-1]));
+      if (i>1 && j>1 && a[i-1]===b[j-2] && a[i-2]===b[j-1]) row[j] = Math.min(row[j], older[j-2]+1);
+    }
+    if (Math.min(...row)>limit) return Infinity;
+    older = prev; prev = row;
+  }
+  return prev[b.length];
+}
+function nearestTerms(raw, values) {
+  const q = searchKey(raw);
+  if (q.length < 3 || q.length > 64) return [];
+  const limit = q.length < 6 ? 1 : 2;
+  const found = new Map(), seen = new Set();
+  for (const value of values) {
+    if (!value) continue;
+    const words = String(value).split(/\s+/);
+    const count = q.split(' ').length;
+    for (let i=0; i+count<=words.length; i++) {
+      const term = words.slice(i,i+count).join(' '), key = searchKey(term);
+      if (seen.has(key) || Math.abs(key.length-q.length)>limit) continue;
+      seen.add(key);
+      const n = typoDistance(q,key,limit);
+      if (n && n<=limit) found.set(term,n);
+    }
+  }
+  return [...found.keys()].sort((a,b)=>found.get(a)-found.get(b)).slice(0,3);
+}
+function showAlternatives(input, terms) {
+  const parent = input?.closest('.search');
+  if (!parent) return;
+  parent.querySelector('.alternatives')?.remove();
+  if (!terms.length) return;
+  const box = document.createElement('div');
+  box.className = 'alternatives';
+  box.setAttribute('aria-live','polite');
+  box.textContent = I18N.t("Bunu mu demek istediniz?");
+  for (const term of terms) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.textContent = term;
+    btn.onclick = () => {
+      input.value = term;
+      input.focus();
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    box.append(btn);
+  }
+  parent.append(box);
+}
+function suggestFields(input, values) {
+  const q = searchKey(input.value);
+  showAlternatives(input, !q || values.some(v=>searchKey(v).includes(q)) ? [] : nearestTerms(q, values));
+}
+const customerSelect = 'select:is(#hdr-proj,#rep-proj,#cam-project,[name="project_id"],[name="customer"])';
+function chooseCustomer(select, initial='') {
+  if (select.disabled || document.querySelector('.customer-picker[open]')) return;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'task-dialog customer-picker';
+  dlg.setAttribute('aria-label',I18N.t("Müşteri seç"));
+  dlg.innerHTML = `<div class="row"><input type="search" class="input grow" autocomplete="off" autofocus
+    aria-label="${esc(I18N.t("Müşteri ara"))}" placeholder="${esc(I18N.t("Müşteri ara"))}">
+    <button class="ib" aria-label="${esc(I18N.t("Kapat"))}">${ic('x')}</button></div>
+    <div class="customer-options" aria-live="polite"></div>`;
+  const input = dlg.querySelector('input'), list = dlg.lastElementChild;
+  const projects = new Map(S.allProjects.map(p=>[p.id,p]));
+  const rows = [...select.options].filter(o=>!o.disabled && !o.hidden).map(o=>{
+    const p = projects.get(o.value);
+    const fields = [o.text,p?.name,p?.short,p?.address,p?.contact,p?.phone].filter(Boolean);
+    return {option:o, fields, keys:fields.map(searchKey), detail:p?.address || p?.short || ''};
+  });
+  function paint() {
+    const q = searchKey(input.value);
+    let matches = rows.filter(r=>r.keys.some(key=>key.includes(q)));
+    list.replaceChildren();
+    if (!matches.length) {
+      const terms = nearestTerms(q, rows.flatMap(r=>r.fields));
+      matches = rows.filter(r=>terms.some(t=>r.keys.some(key=>key.includes(searchKey(t)))));
+      list.textContent = matches.length ? I18N.t("Bunu mu demek istediniz?") : I18N.t("Eşleşen müşteri yok");
+    }
+    for (const {option,detail} of matches) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed',String(option.selected));
+      btn.innerHTML = `<b>${esc(option.text)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}`;
+      btn.onclick = () => {
+        dlg.close();
+        const current = select.isConnected ? select : select.id && document.getElementById(select.id);
+        if (!current || current.disabled || ![...current.options].some(o=>o.value===option.value && !o.disabled)) return;
+        current.value = option.value;
+        current.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      list.append(btn);
+    }
+  }
+  dlg.querySelector('button').onclick = () => dlg.close();
+  dlg.onclose = () => dlg.remove();
+  dlg.onkeydown = e => {
+    if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
+    e.preventDefault();
+    const buttons = [input,...list.querySelectorAll('button')];
+    buttons[Math.max(0,Math.min(buttons.length-1,buttons.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)))].focus();
+  };
+  input.value = initial;
+  input.oninput = paint;
+  document.body.append(dlg);
+  paint(); dlg.showModal(); input.focus();
+}
+document.addEventListener('mousedown', e=>{
+  if (e.button===0 && e.target.matches(customerSelect)) e.preventDefault();
+},true);
+document.addEventListener('click', e=>{
+  if (!e.target.matches(customerSelect)) return;
+  e.preventDefault(); e.stopPropagation(); chooseCustomer(e.target);
+},true);
+document.addEventListener('keydown', e=>{
+  if (!e.target.matches(customerSelect) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length!==1 && !['Enter','ArrowDown','ArrowUp'].includes(e.key)) return;
+  e.preventDefault(); e.stopPropagation();
+  chooseCustomer(e.target, e.key.length===1 ? e.key.trim() : '');
+},true);
+
 let searchTimer = null;
 document.addEventListener('input', e => {
   if (e.target.id==='cam-title' && S.me) store.set('camera-'+S.me.id,e.target.value);
   const k = e.target.dataset?.input;
   if (k === 'cmp') { const v = e.target.value; $('#cmp-after').style.clipPath = `inset(0 0 0 ${v}%)`; $('#cmp-bar').style.left = v + '%'; $('#cmp-knob').style.left = v + '%'; }
-  if (k === 'mapSearch') { S.mapQ = e.target.value; S.mapDetail = false; updateMapLayers(); renderMapPanel(); return; }
-  if (k === 'admQ') { S.admQ = e.target.value; render(); return; }
+  if (k === 'mapSearch') { S.mapQ = e.target.value; S.mapDetail = false; updateMapLayers(); renderMapPanel();
+    suggestFields(e.target,S.projects.flatMap(p=>[p.client,p.name,p.short,p.address])); return;
+  }
+  if (k === 'admQ') {
+    S.admQ = e.target.value; render();
+    suggestFields($('#adm-q'),S.allProjects.filter(p=>!!p.archived===!!S.admArch).flatMap(p=>[p.client,p.name,p.address,p.contact,p.phone]));
+    return;
+  }
   if (k === 'commercialStock') {
     S.trade.query = e.target.value;
+    suggestFields(e.target,S.trade.page.materials.filter(m=>S.view==='admin' || m.stock[S.trade.page.own_warehouse]).flatMap(m=>[m.name,m.code]));
     $('#commercial-stock-list').innerHTML = commercialStockRows(S.trade.page, S.view === 'admin');
     return;
   }
   if (k === 'search') {
-    S.q = e.target.value; clearTimeout(searchTimer);
+    S.q = e.target.value;
+    clearTimeout(searchTimer);
+    showAlternatives(e.target, []);
+    const raw = S.q.trim(), epoch = authEpoch;
     searchTimer = setTimeout(async () => {
-      if (S.q.trim().length < 2) { S.searchIds = null; render(); return; }
-      try { const r = await api('GET', '/api/search?q=' + encodeURIComponent(S.q.trim())); S.searchIds = new Set(r.ids); render(); } catch (err) { fail(err); }
+      if (epoch !== authEpoch || !S.me) return;
+      if (raw.length < 2) { S.searchIds = null; render(); return; }
+      try {
+        const r = await api('GET', '/api/search?q=' + encodeURIComponent(raw));
+        if (epoch !== authEpoch || raw !== S.q.trim()) return;
+        const q = searchKey(raw), terms = [];
+        S.searchIds = new Set(r.ids);
+        for (const t of S.tasks) {
+          const p = proj(t.project_id);
+          const fields = [t.title,t.no_label,t.location_name,p?.client,p?.name,...t.comments.map(c=>c.text)];
+          if (fields.some(v=>searchKey(v).includes(q))) S.searchIds.add(t.id);
+          if (S.project==='all' || S.project===t.project_id) terms.push(...fields);
+        }
+        render();
+        if (!visibleTasks().length) showAlternatives($('#q'), nearestTerms(raw,terms));
+      } catch (err) { if (epoch===authEpoch && raw===S.q.trim()) fail(err); }
     }, 300);
   }
 });
@@ -3966,8 +4185,7 @@ async function boot() {
   try { const h = await api('GET', '/api/health'); S.needsSetup = !!h.needs_setup; } catch {}
   await loadPalettes();
   try {
-    await reload();
-    $('#app').hidden = false; $('#login').hidden = true;
+    if (!await enterWorkspace(false)) return;
     startEvents(); refreshQueueCount(); flushQueue();
   } catch (e) {
     if (e?.status === 401) showLogin();
